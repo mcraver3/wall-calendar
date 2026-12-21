@@ -39,7 +39,7 @@
   let fb = null, auth = null, db = null, opts = null;
   let unsubs = [], gotE = false, gotC = false, ready = false, seeding = false;
   let remoteCals = null, remoteEvents = new Map();
-  let syncedCals = '', syncedEv = new Map();
+  let syncedCals = '', syncedEv = new Map(), pending = null;
 
   const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
@@ -76,7 +76,8 @@
 
   function stop() {
     unsubs.forEach(f => { try { f(); } catch (e) {} });
-    unsubs = []; gotE = gotC = ready = false; API.live = false;
+    unsubs = []; gotE = gotC = ready = false; API.live = false; pending = null;
+    remoteCals = null; remoteEvents = new Map(); syncedCals = ''; syncedEv = new Map();
   }
 
   function listen() {
@@ -127,6 +128,16 @@
       await b.commit();
     }
     seeding = false;
+    // Changes made on this device while it was still connecting: add/update them (never delete).
+    if (pending) {
+      const p = pending; pending = null; const b = fs.writeBatch(db); let n = 0;
+      for (const e of p.events || []) {
+        if (!e || !e.id || (!opts.wall && SAMPLE_TITLES.has(e.title) && !remoteEvents.has(e.id))) continue;
+        const r = remoteEvents.get(e.id);
+        if (!r || stable(clean(r)) !== stable(e)) { b.set(fs.doc(db, 'events', e.id), e); remoteEvents.set(e.id, e); n++; }
+      }
+      if (n) await b.commit();
+    }
   }
 
   function emit() {
@@ -142,7 +153,8 @@
   /* ---------- local changes -> cloud ---------- */
   function push(cals, events) {
     lsSet(HKEY, (cals || []).filter(c => c.show === false).map(c => c.id));
-    if (!ready || seeding || !fb || !auth || !auth.currentUser) return false;
+    if (!fb || !auth || !auth.currentUser) return false;            // signed out: stays on this device
+    if (!ready || seeding) { pending = { cals: clean(cals), events: clean(events) }; return false; } // connecting: send once ready
     const { fs } = fb; const b = fs.writeBatch(db); let n = 0;
     const cs = stable(clean(noShow(cals)));
     if (cs !== syncedCals) { b.set(fs.doc(db, 'meta', 'cals'), { list: clean(noShow(cals)) }); syncedCals = cs; n++; }
@@ -166,6 +178,7 @@
     const css = document.createElement('style');
     css.textContent = `
 #csIn{position:fixed;inset:0;z-index:19;background:#000a;display:grid;place-items:${wall ? 'start center' : 'center'};padding:${wall ? '6vh' : '5vw'} 5vw;font:inherit}
+#csIn[hidden]{display:none!important}
 #csIn form{background:var(--bg,#fff);color:var(--ink,#111);border-radius:18px;padding:1.6em 1.7em;width:min(30em,100%);box-shadow:0 20px 60px #0006;display:grid;gap:.8em}
 #csIn h2{margin:0;font-size:1.35em}
 #csIn p{margin:0;opacity:.7;font-size:.95em}
@@ -200,6 +213,7 @@
       try {
         await fb.au.signInWithEmailAndPassword(auth, email, pw);
         lsSet(EKEY, email); lsSet(SKIPKEY, false); f.password.value = '';
+        hideSignIn(); try { document.activeElement && document.activeElement.blur(); } catch (z) {}
       } catch (x) {
         const c = x && x.code || '';
         msg.textContent = /invalid|wrong-password|user-not-found/.test(c) ? 'That email or password didn\u2019t match.'

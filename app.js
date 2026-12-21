@@ -623,6 +623,7 @@ function kbDraw() {
 }
 function kbAutoShift() {
   const t = KB.t; if (!t || KB.layer !== 'abc') return;
+  if (/^(password|email|url)$/.test(t.getAttribute('type') || '') || t.autocapitalize === 'off' || t.getAttribute('autocapitalize') === 'off') { if (KB.shift) { KB.shift = false; kbDraw(); } return; }
   const before = t.value.slice(0, t.selectionStart ?? t.value.length);
   const want = before === '' || /[.!?]\s$/.test(before) || /\n$/.test(before);
   if (want !== KB.shift) { KB.shift = want; kbDraw(); }
