@@ -169,7 +169,14 @@ function renderMonth() {
 function render(opts = {}) {
   applyTheme(); renderHead(); renderStrip(opts.dir); renderChips();
   mode === 'list' ? renderList() : renderMonth();
-  if (mode === 'list' && opts.scroll) { const el = document.getElementById('d-' + sel); if (el) $('#body').scrollTop = el.offsetTop - 4; }
+  if (mode === 'list' && opts.scroll) scrollToSel();
+}
+// scroll the list so the selected day is at the top (today = the very top)
+function scrollToSel() {
+  const b = $('#body'), el = document.getElementById('d-' + sel);
+  if (!el || sel === todayStr()) { b.scrollTop = 0; return; }
+  // measured from the first day in the list (layout positions, so the slide-in animation can't throw it off)
+  b.scrollTop = el.offsetTop - b.firstElementChild.offsetTop;
 }
 
 /* ---------- interactions ---------- */
@@ -242,20 +249,37 @@ $('#sayIn').oninput = () => showParse($('#sayIn').value);
 $('#sayIn').onkeydown = e => { if (e.key === 'Enter' && parsed) { e.preventDefault(); $('#fOk').click(); } };
 
 // voice: the phone's own speech recognition where Safari allows it, otherwise the keyboard's mic
+// iPhone Safari's speech recognition sometimes keeps the mic on but never returns words, so:
+// a fresh recognizer each time, finish 1.5 s after you stop talking, and if nothing at all comes back
+// within 5 s, switch to the keyboard's own dictation mic (always works).
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null;
+let rec = null, recGot = false, recWatch = 0, recQuiet = 0;
+const KB_HINT = 'Tap this box, then the \u{1F3A4} on your keyboard, and say the event.';
+function useKeyboardMic(msg) { stopListen(); $('#hint').textContent = msg || KB_HINT; $('#sayIn').focus(); }
 function listen() {
-  if (!SR) { $('#hint').textContent = 'Tap the box, then the mic on your keyboard, and say the event.'; setTimeout(() => $('#sayIn').focus(), 380); return; }
+  if (!SR) { useKeyboardMic(); return; }
+  stopListen();
   try {
-    rec = new SR(); rec.lang = 'en-US'; rec.interimResults = true;
-    rec.onresult = ev => { const t = [...ev.results].map(r => r[0].transcript).join(' '); $('#sayIn').value = t; showParse(t); };
-    rec.onend = () => { $('#sayMic').classList.remove('on'); $('#hint').textContent = 'Check the details, then Save.'; rec = null; };
-    rec.onerror = () => { $('#hint').textContent = 'Tap the box, then the mic on your keyboard, and say the event.'; };
-    rec.start(); $('#sayMic').classList.add('on'); $('#hint').textContent = 'Listening… say the event, then pause.';
-  } catch (e) { $('#hint').textContent = 'Tap the box, then the mic on your keyboard, and say the event.'; }
+    const r = rec = new SR(); r.lang = 'en-US'; r.interimResults = true; r.continuous = false; recGot = false;
+    r.onresult = ev => {
+      if (r !== rec) return;
+      recGot = true; clearTimeout(recWatch);
+      const t = [...ev.results].map(x => x[0].transcript).join(' ').trim(); $('#sayIn').value = t; showParse(t);
+      clearTimeout(recQuiet); recQuiet = setTimeout(() => { if (r === rec) { stopListen(); $('#hint').textContent = 'Check the details, then Save.'; } }, 1500);
+    };
+    r.onend = () => { if (r !== rec) return; const got = recGot; stopListen(); $('#hint').textContent = got ? 'Check the details, then Save.' : KB_HINT; if (!got) $('#sayIn').focus(); };
+    r.onerror = e => { if (r !== rec) return; useKeyboardMic(/not-allowed|service/.test(e.error || '') ? 'Voice isn\u2019t allowed here. ' + KB_HINT : null); };
+    r.start(); $('#sayMic').classList.add('on'); $('#hint').textContent = 'Listening\u2026 say the event, then pause.';
+    recWatch = setTimeout(() => { if (r === rec && !recGot) useKeyboardMic(); }, 5000);
+  } catch (e) { useKeyboardMic(); }
 }
-function stopListen() { try { rec && rec.stop(); } catch (e) {} $('#sayMic').classList.remove('on'); }
-$('#sayMic').onclick = () => rec ? stopListen() : listen();
+function stopListen() {
+  clearTimeout(recWatch); clearTimeout(recQuiet);
+  const r = rec; rec = null;
+  if (r) { try { r.onresult = r.onend = r.onerror = null; r.stop(); } catch (e) {} try { r.abort(); } catch (e) {} }
+  $('#sayMic').classList.remove('on');
+}
+$('#sayMic').onclick = () => { if (rec) { stopListen(); $('#hint').textContent = 'Check the details, then Save.'; } else listen(); };
 
 let undoFn = null;
 function toast(msg, undo) {
@@ -293,7 +317,7 @@ $('#sync').style.cursor = 'pointer';
 $('#sync').onclick = () => { if (!window.CalSync) return; if (!CalSync.user) CalSync.signIn(); else if (confirm('Signed in as ' + CalSync.user + '.\n\nSign out of the family calendar on this phone?')) CalSync.signOut(); };
 window.addEventListener('storage', e => { if (window.CalSync && CalSync.live) return; if (e.key === KEY && e.newValue) { S = load(); render(); } });
 /* pick up new versions: check when the app comes back to the front */
-const WEB_VERSION = '1.4.2';
+const WEB_VERSION = '1.4.3';
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden || location.protocol !== 'https:' || $('#sheet').classList.contains('in')) return;
   try { const v = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json(); if (v.web && v.web !== WEB_VERSION) location.reload(); } catch (e) {}

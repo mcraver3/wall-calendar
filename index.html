@@ -248,6 +248,14 @@ svg{width:1.25em;height:1.25em;flex:none}
 .btn.del:has(+ .btn.del:not([hidden])){margin-right:0}
 .ev{text-align:left}
 .cell>.ev{flex:none}
+/* month titles wrap up to 4 lines; busier days step down to 3, 2, then 1 (fitCells in app.js) */
+.cell>.ev{white-space:normal;text-overflow:clip}
+.cell>.ev>.t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;line-height:1.25;max-height:5em;word-break:normal;overflow-wrap:normal}
+.cell.c3>.ev>.t{-webkit-line-clamp:3;max-height:3.75em}
+.cell.c2>.ev>.t{-webkit-line-clamp:2;max-height:2.5em}
+.cell.c1>.ev>.t{display:block;white-space:nowrap;text-overflow:ellipsis;max-height:none}
+.empty{padding:.25em 0}
+#daylist .empty+.empty{margin-top:.2em!important}
 #daylist.scrolly{-webkit-mask-image:linear-gradient(#000 calc(100% - 3em),transparent);mask-image:linear-gradient(#000 calc(100% - 3em),transparent)}
 @media (max-width:700px){.form{grid-template-columns:minmax(0,1fr)}.form>label{margin-bottom:-.6em}}
 </style>
@@ -460,10 +468,10 @@ svg{width:1.25em;height:1.25em;flex:none}
 <div id="sleep" hidden>Tap to wake</div>
 <div id="toast" hidden><span id="toastMsg"></span><button id="toastUndo">Undo</button></div>
 
-<script src="parser.js?v=1.4.2"></script>
-<script src="themes.js?v=1.4.2"></script>
-<script src="scenes.js?v=1.4.2"></script>
-<script src="sync.js?v=1.4.2"></script>
-<script src="app.js?v=1.4.2"></script>
+<script src="parser.js?v=1.4.3"></script>
+<script src="themes.js?v=1.4.3"></script>
+<script src="scenes.js?v=1.4.3"></script>
+<script src="sync.js?v=1.4.3"></script>
+<script src="app.js?v=1.4.3"></script>
 </body>
 </html>

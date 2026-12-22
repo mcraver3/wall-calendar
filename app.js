@@ -124,7 +124,7 @@ function fmt(m, short) {
 const span = e => e.allDay ? 'All day' : `${fmt(e.start)} – ${fmt(e.end)}`;
 function chip(e, ds, withTime = true) {
   const c = calOf(e.cal);
-  return `<button class="ev ${c.style}${e.id === lastAdded ? ' pop' : ''}" style="--c:${c.color}" data-id="${e.id}" data-ds="${ds}">${withTime && !e.allDay ? `<em>${fmt(e.start, true)}</em>` : ''}${esc(e.title)}</button>`;
+  return `<button class="ev ${c.style}${e.id === lastAdded ? ' pop' : ''}" style="--c:${c.color}" data-id="${e.id}" data-ds="${ds}"><span class="t">${withTime && !e.allDay ? `<em>${fmt(e.start, true)}</em>` : ''}${esc(e.title)}</span></button>`;
 }
 
 /* ---------- state ---------- */
@@ -190,8 +190,13 @@ function renderMonth() {
 }
 // show as many events as fit in each day; the rest become "+N more" (tap the day to see them all)
 function fitCells() {
+  const over = c => c.scrollHeight > c.clientHeight + 1;
   document.querySelectorAll('.mgrid .cell').forEach(cell => {
-    if (cell.scrollHeight <= cell.clientHeight + 1) return;
+    // full titles (up to 4 lines) when there's room; busier days get 3, 2, then 1 line, then "+N more"
+    if (!over(cell)) return;
+    cell.classList.add('c3'); if (!over(cell)) return;
+    cell.classList.replace('c3', 'c2'); if (!over(cell)) return;
+    cell.classList.replace('c2', 'c1'); if (!over(cell)) return;
     const evs = [...cell.querySelectorAll(':scope > .ev')], total = +cell.dataset.n;
     const more = document.createElement('span'); more.className = 'more';
     cell.insertBefore(more, cell.querySelector(':scope > .mark'));
@@ -719,7 +724,7 @@ applyTheme(); renderClock(); render(); tick(); pushSchedule();
 /* ---------- pick up new versions by itself ----------
    Every 30 minutes, and when the screen wakes, check version.json at the update address.
    If the design changed, reload once nothing is open (no event sheet, settings, panel or keyboard). */
-const WEB_VERSION = '1.4.2';
+const WEB_VERSION = '1.4.3';
 let newVersion = false;
 async function checkWeb() {
   if (location.protocol !== 'https:') return;
