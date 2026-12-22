@@ -61,7 +61,7 @@ body,#side,#main,.panel,.agi,.chip,.ev{transition:background-color .45s,color .4
 #dayhead button{color:var(--smute);font-size:.85em;padding:.4em .6em;border-radius:99px}
 #daylist{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:.55em;scrollbar-width:none}
 .agi{display:grid;grid-template-columns:4.6em minmax(0,1fr);gap:.8em;align-items:start;text-align:left;padding:.65em .8em;border-radius:12px;background:var(--card);width:100%}
-.agi b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agi b{display:block;font-weight:600;overflow-wrap:break-word}
 .agi time{color:var(--smute);font-size:.85em;padding-top:.15em}
 .agi i{font-style:normal;color:var(--smute);font-size:.8em;display:flex;align-items:center;gap:.4em}
 .agi i::before{content:"";width:.6em;height:.6em;border-radius:50%;background:var(--c)}
@@ -148,7 +148,15 @@ svg{width:1.25em;height:1.25em;flex:none}
 .dnrow{display:flex;align-items:center;gap:.35em;min-height:1.9em}
 .hol{display:flex;align-items:center;gap:.25em;font-size:.72em;font-weight:600;color:var(--hacc,var(--acc));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hol svg{width:1.15em;height:1.15em;flex:none}
-.hol{min-width:0}.hol .hn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+/* holiday names wrap like events (up to 2 lines) instead of cutting off */
+.hol{min-width:0;white-space:normal;align-items:flex-start;line-height:1.2}
+.hol svg{margin-top:.05em}
+.hol .hn{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-width:0;max-height:2.4em}
+.dnrow{align-items:flex-start}
+.dnrow .dn{flex:none}
+.dnrow{flex-wrap:wrap;row-gap:.1em;flex:none}
+.dnrow .hol{padding-top:.25em;flex:1 1 auto;min-width:min-content;max-width:100%}
+.dnrow .hol .hn{min-width:min-content}
 .col .ev em{display:block;margin:0 0 .1em}
 .cell.holday{background:color-mix(in srgb,var(--hacc,var(--acc)) 7%,transparent)}
 .cell.today .dn{background:var(--hacc,var(--acc))}
@@ -250,6 +258,7 @@ svg{width:1.25em;height:1.25em;flex:none}
 .cell>.ev{flex:none}
 /* month titles wrap up to 4 lines; busier days step down to 3, 2, then 1 (fitCells in app.js) */
 .cell>.ev{white-space:normal;text-overflow:clip}
+.ad .ev,.agd .ev{white-space:normal;overflow-wrap:break-word;text-overflow:clip}
 .cell>.ev>.t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;line-height:1.25;max-height:5em;word-break:normal;overflow-wrap:normal}
 .cell.c3>.ev>.t{-webkit-line-clamp:3;max-height:3.75em}
 .cell.c2>.ev>.t{-webkit-line-clamp:2;max-height:2.5em}
@@ -468,10 +477,10 @@ svg{width:1.25em;height:1.25em;flex:none}
 <div id="sleep" hidden>Tap to wake</div>
 <div id="toast" hidden><span id="toastMsg"></span><button id="toastUndo">Undo</button></div>
 
-<script src="parser.js?v=1.4.3"></script>
-<script src="themes.js?v=1.4.3"></script>
-<script src="scenes.js?v=1.4.3"></script>
-<script src="sync.js?v=1.4.3"></script>
-<script src="app.js?v=1.4.3"></script>
+<script src="parser.js?v=1.4.4"></script>
+<script src="themes.js?v=1.4.4"></script>
+<script src="scenes.js?v=1.4.4"></script>
+<script src="sync.js?v=1.4.4"></script>
+<script src="app.js?v=1.4.4"></script>
 </body>
 </html>

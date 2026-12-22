@@ -123,7 +123,7 @@ svg{width:1.2em;height:1.2em;flex:none}
 .ev{width:100%;display:grid;grid-template-columns:58px minmax(0,1fr);gap:10px;align-items:center;text-align:left;padding:11px 12px;border-radius:14px;background:color-mix(in srgb,var(--c) 13%,var(--bg));margin-top:6px;animation:rise .35s ease-out both;animation-delay:calc(var(--i,0) * 30ms)}
 .ev time{font-size:13px;font-weight:600;color:color-mix(in srgb,var(--c) 75%,var(--ink));line-height:1.2}
 .ev time small{display:block;font-weight:500;color:var(--mute)}
-.ev b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ev b{display:block;font-weight:600;overflow-wrap:break-word}
 .ev i{font-style:normal;font-size:13px;color:var(--mute);display:flex;align-items:center;gap:5px}
 .ev i::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--c)}
 .ev.done{opacity:.5}
@@ -222,10 +222,10 @@ svg{width:1.2em;height:1.2em;flex:none}
 </aside>
 </div>
 
-<script src="parser.js?v=1.4.3"></script>
-<script src="themes.js?v=1.4.3"></script>
-<script src="scenes.js?v=1.4.3"></script>
-<script src="sync.js?v=1.4.3"></script>
-<script src="phone.js?v=1.4.3"></script>
+<script src="parser.js?v=1.4.4"></script>
+<script src="themes.js?v=1.4.4"></script>
+<script src="scenes.js?v=1.4.4"></script>
+<script src="sync.js?v=1.4.4"></script>
+<script src="phone.js?v=1.4.4"></script>
 </body>
 </html>
