@@ -53,6 +53,9 @@
 
   /* ---------- connect ---------- */
   async function boot() {
+    // The copy built into the wall app (used only when it started before the internet was up) runs from file://.
+    // It shows the last synced events and the wall app switches to the live version as soon as it's online.
+    if (location.protocol === 'file:') { status('offline'); return; }
     status('loading');
     try {
       const [app, au, fs] = await Promise.all([

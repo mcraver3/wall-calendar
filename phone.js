@@ -192,6 +192,8 @@ $('#body').onclick = e => {
 let editing = null, editDs = null, form = {}, parsed = null;
 function setForm(f) {
   form = Object.assign({ title: '', cal: S.cals[0].id, date: sel, allDay: false, start: 18 * 60, end: 19 * 60, repeat: '', notes: '' }, f);
+  if (form.start == null) form.start = 18 * 60; if (form.end == null) form.end = form.start + 60;
+  if (!S.cals.some(c => c.id === form.cal)) form.cal = S.cals[0].id;
   $('#fT').value = form.title; $('#fD').value = form.date; $('#fA').setAttribute('aria-checked', form.allDay);
   $('#fS').value = toHHMM(form.start ?? 1080); $('#fE').value = toHHMM(form.end ?? 1140);
   $('#fR').value = form.repeat || ''; $('#fN').value = form.notes || '';
@@ -210,7 +212,8 @@ $('#fS').onchange = () => { const len = toMin($('#fE').value) - (form.start ?? 0
 function openSheet(ev, ds, voice) {
   editing = ev || null; editDs = ds || null;
   $('#shT').textContent = ev ? 'Edit event' : 'New event';
-  $('#sayBox').hidden = !!ev; $('#fDel').hidden = !ev;
+  $('#sayBox').hidden = !!ev; $('#fDel').hidden = !ev; $('#fDelAll').hidden = !(ev && ev.repeat);
+  $('#fDel').textContent = ev && ev.repeat ? 'Delete this day' : 'Delete';
   $('#sayIn').value = ''; $('#pv').hidden = true; parsed = null;
   setForm(ev ? Object.assign({}, ev) : { date: ds || sel });
   $('#scrim').classList.add('in'); $('#sheet').classList.add('in'); $('#sheet').scrollTop = 0;
@@ -260,21 +263,27 @@ function toast(msg, undo) {
   clearTimeout(toast.t); toast.t = setTimeout(() => $('#toast').classList.remove('show'), 5000);
 }
 $('#tUndo').onclick = () => { if (undoFn) undoFn(); $('#toast').classList.remove('show'); };
+const endFor = (s, e) => e > s ? e : 24 * 60 - 1; // ends after midnight: keep it to the end of the day
+const liveEv = ev => ev && S.events.find(x => x.id === ev.id); // the current copy (sync may have replaced the list)
 $('#fOk').onclick = () => {
   const f = { title: $('#fT').value.trim() || 'New event', cal: form.cal, date: $('#fD').value || sel, allDay: form.allDay,
-    start: form.allDay ? null : toMin($('#fS').value), end: form.allDay ? null : Math.max(toMin($('#fE').value), toMin($('#fS').value) + 15), repeat: $('#fR').value, notes: $('#fN').value.trim() };
+    start: form.allDay ? null : toMin($('#fS').value), end: form.allDay ? null : endFor(toMin($('#fS').value), toMin($('#fE').value)), repeat: $('#fR').value, notes: $('#fN').value.trim() };
   const before = JSON.stringify(S.events);
-  if (editing) { Object.assign(editing, f); lastAdded = editing.id; } else { const ne = Object.assign({ id: uid(), skip: [] }, f); S.events.push(ne); lastAdded = ne.id; }
+  const cur = liveEv(editing);
+  if (cur) { Object.assign(cur, f); lastAdded = cur.id; } else if (editing) { S.events.push(Object.assign({ skip: [] }, editing, f)); lastAdded = editing.id; } else { const ne = Object.assign({ id: uid(), skip: [] }, f); S.events.push(ne); lastAdded = ne.id; }
   save(); closeSheet(); sel = f.date; weekOf = pYmd(f.date); render({ scroll: true });
   setTimeout(() => lastAdded = null, 2000);
   toast(editing ? 'Event updated' : `Added "${f.title}"`, () => { S.events = JSON.parse(before); save(); render(); });
 };
-$('#fDel').onclick = () => {
-  if (!editing) return; const before = JSON.stringify(S.events), rep = !!editing.repeat;
-  if (rep && editDs) editing.skip.push(editDs); else S.events = S.events.filter(e => e !== editing);
+function delEvent(all) {
+  const cur = liveEv(editing); if (!cur) { closeSheet(); render(); return; }
+  const before = JSON.stringify(S.events), one = cur.repeat && editDs && !all;
+  if (one) cur.skip = [...(cur.skip || []), editDs]; else S.events = S.events.filter(e => e.id !== cur.id);
   save(); closeSheet(); render();
-  toast(rep ? 'Removed this one' : 'Event deleted', () => { S.events = JSON.parse(before); save(); render(); });
-};
+  toast(one ? 'Removed this one' : cur.repeat ? 'Removed every one' : 'Event deleted', () => { S.events = JSON.parse(before); save(); render(); });
+}
+$('#fDel').onclick = () => delEvent(false);
+$('#fDelAll').onclick = () => delEvent(true);
 
 /* ---------- sync ---------- */
 const SYNC_TXT = { idle: 'Preview', loading: 'Connecting…', connecting: 'Connecting…', live: 'Synced', 'signed-out': 'Not signed in · tap to sign in', offline: 'Offline · will sync when back online', denied: 'This login isn\u2019t allowed', error: 'Sync problem · retrying' };
@@ -283,6 +292,12 @@ function syncing() { const s = $('#sync'); s.classList.add('busy'); s.textConten
 $('#sync').style.cursor = 'pointer';
 $('#sync').onclick = () => { if (!window.CalSync) return; if (!CalSync.user) CalSync.signIn(); else if (confirm('Signed in as ' + CalSync.user + '.\n\nSign out of the family calendar on this phone?')) CalSync.signOut(); };
 window.addEventListener('storage', e => { if (window.CalSync && CalSync.live) return; if (e.key === KEY && e.newValue) { S = load(); render(); } });
+/* pick up new versions: check when the app comes back to the front */
+const WEB_VERSION = '1.4.2';
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || location.protocol !== 'https:' || $('#sheet').classList.contains('in')) return;
+  try { const v = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json(); if (v.web && v.web !== WEB_VERSION) location.reload(); } catch (e) {}
+});
 if (window.CalSync) {
   CalSync.start({
     wall: false,

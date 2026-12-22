@@ -91,8 +91,8 @@
       }
       else if ((m = cut(new RegExp(` (this |next |on |this coming )?${DAYRE}( night| morning| afternoon| evening)? `)))) {
         const di = dayIdx(m[2]); let diff = (di - today.getDay() + 7) % 7;
-        if ((m[1] || '').trim() === 'next' && diff === 0) diff = 7;
-        else if ((m[1] || '').trim() === 'next' && diff < 7) diff += 0; // "next friday" = the coming friday
+        // "next tuesday": if this week's tuesday is still ahead, they mean the one after it
+        if ((m[1] || '').trim() === 'next' && (diff === 0 || today.getDay() + diff <= 6)) diff += 7;
         date = addDays(today, diff);
         if (diff === 0) found.sameWeekday = true;
         if (m[3]) partOfDay = m[3].trim();
@@ -105,21 +105,24 @@
     }
 
     // times
-    let start = null, end = null;
+    let start = null, end = null, apSaid = false;
     if ((m = cut(/ (from |between )?(\d{1,2})(?::(\d{2}))? ?(am|pm)? ?(-|–|to|until|till|and) ?(\d{1,2})(?::(\d{2}))? ?(am|pm)? /)) && +m[2] <= 12 && +m[6] <= 12) {
       const ap2 = m[8], ap1 = m[4] || (ap2 && +m[2] <= +m[6] ? ap2 : null);
       start = to24(m[2], m[3], ap1, true);
       end = to24(m[6], m[7], ap2 || ap1, true);
+      apSaid = !!(m[4] || m[8]);
       if (end <= start && end + 720 > start && end + 720 < 1440) end += 720;
     } else if (m) { s = s + ' ' + m[0]; m = null; }
     if (start === null) {
-      if ((m = cut(/ (at |@ |by |around )?(\d{1,2}):(\d{2}) ?(am|pm)? /))) start = to24(m[2], m[3], m[4], true);
-      else if ((m = cut(/ (at |@ |by |around )?(\d{1,2}) ?(am|pm) /))) start = to24(m[2], 0, m[3], false);
+      if ((m = cut(/ (at |@ |by |around )?(\d{1,2}):(\d{2}) ?(am|pm)? /))) { start = to24(m[2], m[3], m[4], true); apSaid = !!m[4]; }
+      else if ((m = cut(/ (at |@ |by |around )?(\d{1,2}) ?(am|pm) /))) { start = to24(m[2], 0, m[3], false); apSaid = true; }
       else if ((m = cut(/ (at |@ |around )(\d{1,2}) /))) start = to24(m[2], 0, null, true);
       else if ((m = cut(/ (at )?noon /))) start = 12 * 60;
-      else if ((m = cut(/ (at )?midnight /))) start = 0;
+      else if ((m = cut(/ at midnight /)) || (!/ midnight \S/.test(s) && (m = cut(/ midnight /)))) start = 0;
       else if ((m = cut(/ in the (morning|afternoon|evening) /))) partOfDay = partOfDay || m[1];
     }
+    // "tonight at 8", "friday evening at 7": no am/pm said, but they mean pm
+    if (start !== null && !apSaid && start < 720 && start >= 60 && /^(tonight|night|evening|afternoon)$/.test(partOfDay || '')) { start += 720; if (end !== null) end += 720; }
     if (start === null && partOfDay) {
       start = { morning: 9 * 60, afternoon: 14 * 60, evening: 18 * 60, night: 19 * 60, tonight: 19 * 60 }[partOfDay];
     }
@@ -136,7 +139,7 @@
       if (start !== null) end = start + mins;
       found.duration = mins;
     }
-    if (start !== null) { allDay = false; if (end === null) end = start + 60; }
+    if (start !== null) { allDay = false; if (end === null) end = start + 60; if (end <= start) end = 24 * 60 - 1; }
     else allDay = true;
     if (found.sameWeekday && start !== null && start < now.getHours() * 60 + now.getMinutes()) date = addDays(date, 7);
     delete found.sameWeekday;

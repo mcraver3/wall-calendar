@@ -63,7 +63,7 @@ function pastMark(ds) {
 }
 const holOn = m => S.set.hol && !S.set.holOff.includes(m);
 const holName = ds => S.set.holNames ? T.holidayOn(ds) : null;
-const holLabel = ds => { const h = holName(ds); return h ? `<span class="hol">${T.holIcon(ds)}${esc(h.name)}</span>` : ''; };
+const holLabel = ds => { const h = holName(ds); return h ? `<span class="hol">${T.holIcon(ds)}<span class="hn">${esc(h.name)}</span></span>` : ''; };
 let S;
 function orderCals(list) { const O = ['family', 'church', 'becca', 'michael']; const k = c => { const i = O.indexOf(String(c.name).trim().toLowerCase()); return i < 0 ? 99 : i; }; return list.map((c, i) => [c, i]).sort((x, y) => k(x[0]) - k(y[0]) || x[1] - y[1]).map(x => x[0]); }
 function load() {
@@ -156,6 +156,7 @@ function renderDay() {
       (tm.slice(0, 4).map(e => { const c = calOf(e.cal); return `<button class="agi" style="--c:${c.color}" data-id="${e.id}" data-ds="${ymd(addDays(new Date(), 1))}"><time>${e.allDay ? 'All day' : fmt(e.start, true)}</time><span><b>${esc(e.title)}</b><i>${esc(c.name)}</i></span></button>`; }).join('') || `<p class="empty">Nothing yet.</p>`);
   }
   $('#daylist').innerHTML = html;
+  requestAnimationFrame(() => { const dl = $('#daylist'); dl.classList.toggle('scrolly', dl.scrollHeight > dl.clientHeight + 2); });
   [...$('#daylist').children].forEach((el, i) => el.style.setProperty('--i', i));
   if (lastDayShown !== ds) { play($('#daylist'), 'stag'); lastDayShown = ds; }
 }
@@ -173,20 +174,32 @@ function renderMonth() {
   const weeks = Math.ceil(((first.getDay() - S.set.weekStart + 7) % 7 + daysIn) / 7);
   const heads = Array.from({ length: 7 }, (_, i) => DOW[(i + S.set.weekStart) % 7].slice(0, 3));
   const cells = [];
-  const maxChips = weeks > 5 ? 3 : 4;
   for (let i = 0; i < weeks * 7; i++) {
     const d = addDays(start, i), ds = ymd(d), evs = eventsOn(ds);
     const past = ds < todayStr() && S.set.past !== 'off';
     const soon = ds > todayStr() && ds <= ymd(addDays(new Date(), 6));
     const cls = ['cell', d.getMonth() !== mo && 'out', ds === todayStr() && 'today', ds === selDay && 'sel', past && 'past', soon && 'soon'].filter(Boolean).join(' ');
     const hl = holLabel(ds);
-    cells.push(`<div class="${cls}${hl && holOn(d.getMonth()) ? ' holday' : ''}" data-day="${ds}"><span class="dnrow"><span class="dn">${d.getDate()}</span>${hl}</span>${evs.slice(0, maxChips).map(e => chip(e, ds)).join('')}${evs.length > maxChips ? `<span class="more">+${evs.length - maxChips} more</span>` : ''}${past ? pastMark(ds) : ''}</div>`);
+    cells.push(`<div class="${cls}${hl && holOn(d.getMonth()) ? ' holday' : ''}" data-day="${ds}" data-n="${evs.length}"><span class="dnrow"><span class="dn">${d.getDate()}</span>${hl}</span>${evs.slice(0, 8).map(e => chip(e, ds)).join('')}${past ? pastMark(ds) : ''}</div>`);
   }
   // weeks that are already over get shorter rows, so the weeks ahead have room for their events
   const rows = Array.from({ length: weeks }, (_, w) => ymd(addDays(start, w * 7 + 6)) < todayStr() && S.set.past !== 'off' ? '.55fr' : '1fr');
   const rowCss = rows.includes('1fr') ? ` style="grid-template-rows:${rows.map(r => `minmax(0,${r})`).join(' ')}"` : '';
   $('#view').innerHTML = `<div class="mhead">${heads.map(h => `<span>${h}</span>`).join('')}</div><div class="mgrid"${rowCss}>${cells.join('')}</div>`;
+  fitCells();
 }
+// show as many events as fit in each day; the rest become "+N more" (tap the day to see them all)
+function fitCells() {
+  document.querySelectorAll('.mgrid .cell').forEach(cell => {
+    if (cell.scrollHeight <= cell.clientHeight + 1) return;
+    const evs = [...cell.querySelectorAll(':scope > .ev')], total = +cell.dataset.n;
+    const more = document.createElement('span'); more.className = 'more';
+    cell.insertBefore(more, cell.querySelector(':scope > .mark'));
+    let shown = evs.length;
+    do { evs[--shown]?.remove(); more.textContent = `+${total - Math.max(shown, 0)} more`; } while (shown > 0 && cell.scrollHeight > cell.clientHeight + 1);
+  });
+}
+window.addEventListener('resize', () => { if (S.set.view === 'month') renderMonth(); });
 function renderWeek() {
   const start = addDays(cursor, -((cursor.getDay() - S.set.weekStart + 7) % 7));
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
@@ -280,7 +293,13 @@ $('#todayBtn').onclick = () => {
   cursor = new Date(); selDay = null; render(moved ? dir : null);
 };
 $('#backToday').onclick = () => { selDay = null; render(); };
-$('#viewSeg').onclick = e => { const v = e.target.closest('button')?.dataset.v; if (v && v !== S.set.view) { S.set.view = v; save(); render('fade'); } };
+$('#viewSeg').onclick = e => {
+  const v = e.target.closest('button')?.dataset.v; if (!v || v === S.set.view) return;
+  const t = new Date();
+  // the agenda starts today when you're looking at this month; otherwise at the start of the month you're on
+  if (v === 'agenda') cursor = cursor.getMonth() === t.getMonth() && cursor.getFullYear() === t.getFullYear() ? t : new Date(cursor.getFullYear(), cursor.getMonth(), 1);
+  S.set.view = v; save(); render('fade');
+};
 $('#filters').onclick = e => { const b = e.target.closest('[data-cal]'); if (!b) return; const c = calOf(b.dataset.cal); c.show = !c.show; save(); render(); };
 // swipe left/right to change month/week
 let sx = null;
@@ -301,6 +320,8 @@ document.addEventListener('click', e => {
 let editing = null, editDs = null, form = {};
 function setForm(f) {
   form = Object.assign({ title: '', cal: S.cals[0].id, date: todayStr(), allDay: false, start: 18 * 60, end: 19 * 60, repeat: '', notes: '' }, f);
+  if (form.start == null) form.start = 18 * 60; if (form.end == null) form.end = form.start + 60;
+  if (!S.cals.some(c => c.id === form.cal)) form.cal = S.cals[0].id;
   $('#fTitle').value = form.title;
   $('#fDate').value = form.date;
   $('#fAll').setAttribute('aria-checked', form.allDay);
@@ -329,7 +350,8 @@ function openSheet(ev, ds, voice) {
   editing = ev || null; editDs = ds || null;
   $('#sheetTitle').textContent = ev ? 'Edit event' : 'New event';
   $('#sayBox').hidden = !!ev;
-  $('#fDel').hidden = !ev;
+  $('#fDel').hidden = !ev; $('#fDelAll').hidden = !(ev && ev.repeat);
+  $('#fDel').textContent = ev && ev.repeat ? 'Delete this day' : 'Delete';
   $('#sayIn').value = ''; $('#preview').hidden = true;
   setForm(ev ? Object.assign({}, ev) : { date: ds || selDay || todayStr() });
   openOv($('#sheet'));
@@ -341,10 +363,12 @@ $('#micBtn').onclick = () => openSheet(null, selDay, true);
 $('#sheetX').onclick = closeSheet; $('#fCancel').onclick = closeSheet;
 $('#sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
 
+const endFor = (s, e) => e > s ? e : 24 * 60 - 1; // ends after midnight: keep it to the end of the day
+const liveEv = ev => ev && S.events.find(x => x.id === ev.id); // the current copy (sync may have replaced the list)
 function readForm() {
   return {
     title: $('#fTitle').value.trim() || 'New event', cal: form.cal, date: $('#fDate').value || todayStr(),
-    allDay: form.allDay, start: form.allDay ? null : toMin($('#fStart').value), end: form.allDay ? null : Math.max(toMin($('#fEnd').value), toMin($('#fStart').value) + 15),
+    allDay: form.allDay, start: form.allDay ? null : toMin($('#fStart').value), end: form.allDay ? null : endFor(toMin($('#fStart').value), toMin($('#fEnd').value)),
     repeat: $('#fRep').value, notes: $('#fNotes').value.trim()
   };
 }
@@ -360,22 +384,27 @@ function hideToast() {
 $('#toastUndo').onclick = () => { if (undoFn) undoFn(); hideToast(); };
 function commit(f, label) {
   const before = JSON.stringify(S.events);
-  if (editing) { Object.assign(editing, f); lastAdded = editing.id; } else { const ne = Object.assign({ id: uid(), skip: [] }, f); S.events.push(ne); lastAdded = ne.id; }
+  const cur = liveEv(editing);
+  if (cur) { Object.assign(cur, f); lastAdded = cur.id; } else if (editing) { S.events.push(Object.assign({ skip: [] }, editing, f)); lastAdded = editing.id; } else { const ne = Object.assign({ id: uid(), skip: [] }, f); S.events.push(ne); lastAdded = ne.id; }
   setTimeout(() => { lastAdded = null; }, 2500);
-  save(); closeSheet(); cursor = pYmd(f.date); render();
+  // show where the event landed (month/week); the agenda keeps starting from today unless it's out of range
+  const fd = pYmd(f.date);
+  if (S.set.view !== 'agenda') cursor = fd;
+  else if (fd < cursor || fd > addDays(cursor, 27)) cursor = fd < new Date() ? fd : new Date(Math.min(+cursor, +fd));
+  save(); closeSheet(); render();
   toast(label, () => { S.events = JSON.parse(before); save(); render(); });
 }
 $('#fSave').onclick = () => { const f = readForm(); commit(f, editing ? 'Event updated' : `Added "${f.title}"`); };
-$('#fDel').onclick = () => {
-  if (!editing) return;
-  const before = JSON.stringify(S.events);
-  if (editing.repeat && editDs) {
-    // repeating: remove just this day
-    editing.skip.push(editDs);
-  } else S.events = S.events.filter(e => e !== editing);
+function delEvent(all) {
+  const cur = liveEv(editing); if (!cur) { closeSheet(); render(); return; }
+  const before = JSON.stringify(S.events), one = cur.repeat && editDs && !all;
+  if (one) cur.skip = [...(cur.skip || []), editDs]; // repeating: remove just this day
+  else S.events = S.events.filter(e => e.id !== cur.id);
   save(); closeSheet(); render();
-  toast(editing.repeat ? 'Removed this one' : 'Event deleted', () => { S.events = JSON.parse(before); save(); render(); });
-};
+  toast(one ? 'Removed this one' : cur.repeat ? 'Removed every one' : 'Event deleted', () => { S.events = JSON.parse(before); save(); render(); });
+}
+$('#fDel').onclick = () => delEvent(false);
+$('#fDelAll').onclick = () => delEvent(true);
 
 /* ---------- say it / type it ---------- */
 let parsed = null;
@@ -503,7 +532,7 @@ function tick() {
 }
 $('#sleep').onclick = () => { previewSleep = false; wakeUntil = Date.now() + 120000; sleepScreen(false); };
 // the wall screen can also wake us after a real screen-off
-window.onWallWake = () => { previewSleep = false; wakeUntil = Date.now() + 120000; sleepScreen(false); };
+window.onWallWake = () => { previewSleep = false; wakeUntil = Date.now() + 120000; sleepScreen(false); if (window.checkWebSoon) checkWebSoon(); };
 
 /* ---------- cloud sync (Firebase) ---------- */
 const SYNC_TXT = { loading: 'Starting sync…', connecting: 'Connecting…', live: 'Synced with the phones', 'signed-out': 'Not signed in: events stay on this device', offline: 'Offline: changes will sync when the internet is back', denied: 'This login isn\u2019t allowed to use the calendar', error: 'Sync problem: will keep retrying' };
@@ -686,4 +715,23 @@ $('#sKb').addEventListener('change', () => { kbHide(); kbMark(); });
 new MutationObserver(() => kbMark()).observe(document.body, { childList: true, subtree: true });
 kbMark();
 applyTheme(); renderClock(); render(); tick(); pushSchedule();
+
+/* ---------- pick up new versions by itself ----------
+   Every 30 minutes, and when the screen wakes, check version.json at the update address.
+   If the design changed, reload once nothing is open (no event sheet, settings, panel or keyboard). */
+const WEB_VERSION = '1.4.2';
+let newVersion = false;
+async function checkWeb() {
+  if (location.protocol !== 'https:') return;
+  try { const v = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json(); newVersion = !!(v.web && v.web !== WEB_VERSION); } catch (e) {}
+  reloadIfIdle();
+}
+function reloadIfIdle() {
+  if (!newVersion || asleep || !$('#sheet').hidden || !$('#settings').hidden || !CC.hidden || KB.t || document.querySelector('#csIn:not([hidden])')) return;
+  newVersion = false;
+  try { if (Bridge && Bridge.reload) { Bridge.reload(); return; } } catch (e) {}
+  location.reload();
+}
+window.checkWebSoon = () => setTimeout(checkWeb, 5000);
+setInterval(checkWeb, 30 * 60000); setInterval(reloadIfIdle, 60000); setTimeout(checkWeb, 60000);
 }
