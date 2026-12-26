@@ -93,15 +93,18 @@ function play(el, cls) { if (!el) return; el.classList.remove(cls); void el.offs
 let lastAdded = null, lastDayShown = null, wasAway = false;
 
 /* ---------- recurrence ---------- */
+const isTrip = Trips.isTrip;
+const evOrder = e => isTrip(e) ? -2 : e.allDay ? -1 : e.start; // trips first, then all-day, then by time
 function occursOn(e, ds) {
   if (ds < e.date || e.skip.includes(ds)) return false;
   if (e.until && ds > e.until) return false;
-  if (!e.repeat) return ds === e.date;
+  if (!e.repeat) return ds <= (isTrip(e) ? e.endDate : e.date); // trips cover every day through endDate
   const a = pYmd(e.date), b = pYmd(ds);
   switch (e.repeat) {
     case 'daily': return true;
     case 'weekdays': return b.getDay() > 0 && b.getDay() < 6;
     case 'weekly': return a.getDay() === b.getDay();
+    case 'biweekly': return (Trips.dayNo(e.date, ds) - 1) % 14 === 0; // every other week, counted from the first one
     case 'monthly': return a.getDate() === b.getDate();
     case 'yearly': return a.getDate() === b.getDate() && a.getMonth() === b.getMonth();
   }
@@ -109,7 +112,7 @@ function occursOn(e, ds) {
 }
 function eventsOn(ds) {
   return S.events.filter(e => calOf(e.cal).show && occursOn(e, ds))
-    .sort((x, y) => (x.allDay ? -1 : x.start) - (y.allDay ? -1 : y.start));
+    .sort((x, y) => evOrder(x) - evOrder(y));
 }
 
 /* ---------- formatting ---------- */
@@ -126,6 +129,15 @@ function chip(e, ds, withTime = true) {
   const c = calOf(e.cal);
   return `<button class="ev ${c.style}${e.id === lastAdded ? ' pop' : ''}" style="--c:${c.color}" data-id="${e.id}" data-ds="${ds}"><span class="t">${withTime && !e.allDay ? `<em>${fmt(e.start, true)}</em>` : ''}${esc(e.title)}</span></button>`;
 }
+
+// one bar covering all of a trip's days in a week (it continues on the next row when the trip crosses weeks)
+function tripBar(g, ds, style) {
+  const c = calOf(g.e.cal), over = g.e.endDate < todayStr() && S.set.past !== 'off';
+  return `<button class="ev trip${g.starts ? ' ts' : ''}${g.ends ? ' te' : ''}${over ? ' over' : ''}${g.e.id === lastAdded ? ' pop' : ''}" style="--c:${c.color};${style}" data-id="${g.e.id}" data-ds="${ds}"><span class="t">${esc(g.e.title)}</span></button>`;
+}
+const tripsShown = () => S.events.filter(e => isTrip(e) && calOf(e.cal).show);
+// left panel: "Day 2 of 5" and the dates
+const agiTime = (e, ds) => isTrip(e) ? `Day ${Trips.dayNo(e.date, ds)} of ${Trips.dayNo(e.date, e.endDate)}` : e.allDay ? 'All day' : fmt(e.start, true);
 
 /* ---------- state ---------- */
 let cursor = new Date(); let selDay = null;
@@ -148,12 +160,12 @@ function renderDay() {
   let html = list.map(e => {
     const c = calOf(e.cal);
     const past = isToday && !e.allDay && e.end < nowM;
-    return `<button class="agi${past ? ' past' : ''}" style="--c:${c.color}" data-id="${e.id}" data-ds="${ds}"><time>${e.allDay ? 'All day' : fmt(e.start, true)}</time><span><b>${esc(e.title)}</b><i>${esc(c.name)}${e.allDay ? '' : ' · ' + fmt(e.start) + ' – ' + fmt(e.end)}</i></span></button>`;
+    return `<button class="agi${past ? ' past' : ''}" style="--c:${c.color}" data-id="${e.id}" data-ds="${ds}"><time>${agiTime(e, ds)}</time><span><b>${esc(e.title)}</b><i>${esc(c.name)}${isTrip(e) ? ' · ' + Trips.range(e.date, e.endDate) : e.allDay ? '' : ' · ' + fmt(e.start) + ' – ' + fmt(e.end)}</i></span></button>`;
   }).join('') || `<p class="empty">Nothing scheduled.</p>`;
   if (isToday) {
     const tm = eventsOn(ymd(addDays(new Date(), 1)));
     html += `<p class="empty" style="margin-top:.6em;color:var(--smute);font-weight:600">Tomorrow</p>` +
-      (tm.slice(0, 4).map(e => { const c = calOf(e.cal); return `<button class="agi" style="--c:${c.color}" data-id="${e.id}" data-ds="${ymd(addDays(new Date(), 1))}"><time>${e.allDay ? 'All day' : fmt(e.start, true)}</time><span><b>${esc(e.title)}</b><i>${esc(c.name)}</i></span></button>`; }).join('') || `<p class="empty">Nothing yet.</p>`);
+      (tm.slice(0, 4).map(e => { const c = calOf(e.cal); return `<button class="agi" style="--c:${c.color}" data-id="${e.id}" data-ds="${ymd(addDays(new Date(), 1))}"><time>${agiTime(e, ymd(addDays(new Date(), 1)))}</time><span><b>${esc(e.title)}</b><i>${esc(c.name)}</i></span></button>`; }).join('') || `<p class="empty">Nothing yet.</p>`);
   }
   $('#daylist').innerHTML = html;
   requestAnimationFrame(() => { const dl = $('#daylist'); dl.classList.toggle('scrolly', dl.scrollHeight > dl.clientHeight + 2); });
@@ -175,33 +187,79 @@ function renderMonth() {
   const heads = Array.from({ length: 7 }, (_, i) => DOW[(i + S.set.weekStart) % 7].slice(0, 3));
   const cells = [];
   for (let i = 0; i < weeks * 7; i++) {
-    const d = addDays(start, i), ds = ymd(d), evs = eventsOn(ds);
+    const d = addDays(start, i), ds = ymd(d), evs = eventsOn(ds).filter(e => !isTrip(e));
     const past = ds < todayStr() && S.set.past !== 'off';
     const soon = ds > todayStr() && ds <= ymd(addDays(new Date(), 6));
     const cls = ['cell', d.getMonth() !== mo && 'out', ds === todayStr() && 'today', ds === selDay && 'sel', past && 'past', soon && 'soon'].filter(Boolean).join(' ');
     const hl = holLabel(ds);
     cells.push(`<div class="${cls}${hl && holOn(d.getMonth()) ? ' holday' : ''}" data-day="${ds}" data-n="${evs.length}"><span class="dnrow"><span class="dn">${d.getDate()}</span>${hl}</span>${evs.slice(0, 8).map(e => chip(e, ds)).join('')}${past ? pastMark(ds) : ''}</div>`);
   }
-  // weeks that are already over get shorter rows, so the weeks ahead have room for their events
-  const rows = Array.from({ length: weeks }, (_, w) => ymd(addDays(start, w * 7 + 6)) < todayStr() && S.set.past !== 'off' ? '.55fr' : '1fr');
+  // weeks that are already over get shorter rows, so the weeks ahead have room for their events (unless a trip needs the space)
+  const rows = Array.from({ length: weeks }, (_, w) => ymd(addDays(start, w * 7 + 6)) < todayStr() && S.set.past !== 'off' && !tripsShown().some(e => e.date <= ymd(addDays(start, w * 7 + 6)) && e.endDate >= ymd(addDays(start, w * 7))) ? '.55fr' : '1fr');
   const rowCss = rows.includes('1fr') ? ` style="grid-template-rows:${rows.map(r => `minmax(0,${r})`).join(' ')}"` : '';
   $('#view').innerHTML = `<div class="mhead">${heads.map(h => `<span>${h}</span>`).join('')}</div><div class="mgrid"${rowCss}>${cells.join('')}</div>`;
+  layTrips(start, weeks);
   fitCells();
+}
+// lay trip bars across each week, under the day numbers, and push those days' own events below them
+function layTrips(start, weeks) {
+  const trips = tripsShown(), grid = $('.mgrid'), cells = [...grid.querySelectorAll('.cell')], GAP = 3;
+  if (!trips.length) return;
+  for (let w = 0; w < weeks; w++) {
+    const days = Array.from({ length: 7 }, (_, i) => ymd(addDays(start, w * 7 + i))), row = cells.slice(w * 7, w * 7 + 7);
+    const segs = Trips.segments(trips, days); if (!segs.length) continue;
+    const top = c => c.offsetTop + c.querySelector('.dnrow').offsetTop + c.querySelector('.dnrow').offsetHeight + GAP;
+    const inTrip = i => segs.some(g => g.a <= i && g.b >= i);
+    const under = () => Math.max(...row.filter((_, i) => inTrip(i)).map(top));
+    let y0 = under(); const bottom = row[0].offsetTop + row[0].clientHeight;
+    for (const g of segs) {
+      const l = row[g.a].offsetLeft + (g.starts ? 4 : 0), r = row[g.b].offsetLeft + row[g.b].offsetWidth - (g.ends ? 5 : 1);
+      grid.insertAdjacentHTML('beforeend', tripBar(g, days[g.a], `left:${l}px;width:${r - l}px;top:${y0}px`));
+      g.el = grid.lastElementChild;
+    }
+    // names wrap to 2 lines when the week has room, otherwise 1 line
+    const lanes = Math.max(...segs.map(g => g.lane)) + 1;
+    const heights = () => Array.from({ length: lanes }, (_, n) => Math.max(...segs.filter(g => g.lane === n).map(g => g.el.offsetHeight)));
+    let hs = heights(); const sum = a => a.reduce((x, h) => x + h + GAP, 0);
+    // short rows: smaller day numbers and one-line holiday names, so the bar and "+N more" both fit
+    if (y0 + hs[0] * 2 > bottom) { row.forEach(c => c.classList.add('tight')); y0 = under(); segs.forEach(g => { g.el.style.top = y0 + 'px'; }); }
+    const room = bottom - y0;
+    if (sum(hs) > room * .6) { segs.forEach(g => g.el.classList.add('one')); hs = heights(); }
+    if (y0 + hs[0] > bottom - 2) y0 = bottom - 2 - hs[0]; // never spill into the next week
+    // too many overlapping trips for the row: the extra ones are counted in "+N more"
+    let show = lanes; const moreH = 18;
+    while (show > 1 && sum(hs.slice(0, show)) + (show < lanes ? moreH : 0) > room) show--;
+    segs.forEach(g => {
+      if (g.lane >= show) { g.el.remove(); for (let i = g.a; i <= g.b; i++) row[i].dataset.hid = +(row[i].dataset.hid || 0) + 1; return; }
+      g.el.style.top = y0 + sum(hs.slice(0, g.lane)) + 'px'; g.el.style.height = hs[g.lane] + 'px';
+    });
+    row.forEach((c, i) => {
+      const mine = segs.filter(g => g.lane < show && g.a <= i && g.b >= i); if (!mine.length) return;
+      const s = document.createElement('span'); s.className = 'tgap';
+      s.style.height = Math.max(0, y0 - top(c)) + sum(hs.slice(0, Math.max(...mine.map(g => g.lane)) + 1)) - GAP + 'px';
+      c.querySelector('.dnrow').after(s);
+    });
+  }
 }
 // show as many events as fit in each day; the rest become "+N more" (tap the day to see them all)
 function fitCells() {
   const over = c => c.scrollHeight > c.clientHeight + 1;
   document.querySelectorAll('.mgrid .cell').forEach(cell => {
     // full titles (up to 4 lines) when there's room; busier days get 3, 2, then 1 line, then "+N more"
+    const hid = +(cell.dataset.hid || 0); // trips that didn't fit
+    if (!hid) {
     if (!over(cell)) return;
     cell.classList.add('c3'); if (!over(cell)) return;
     cell.classList.replace('c3', 'c2'); if (!over(cell)) return;
     cell.classList.replace('c2', 'c1'); if (!over(cell)) return;
-    const evs = [...cell.querySelectorAll(':scope > .ev')], total = +cell.dataset.n;
+    } else cell.classList.add('c1');
+    const evs = [...cell.querySelectorAll(':scope > .ev')], total = +cell.dataset.n + hid;
     const more = document.createElement('span'); more.className = 'more';
     cell.insertBefore(more, cell.querySelector(':scope > .mark'));
     let shown = evs.length;
-    do { evs[--shown]?.remove(); more.textContent = `+${total - Math.max(shown, 0)} more`; } while (shown > 0 && cell.scrollHeight > cell.clientHeight + 1);
+    more.textContent = `+${total - shown} more`;
+    if (total > shown && !over(cell)) return;
+    do { evs[--shown]?.remove(); more.textContent = `+${total - Math.max(shown, 0)} more`; } while (shown > 0 && over(cell));
   });
 }
 window.addEventListener('resize', () => { if (S.set.view === 'month') renderMonth(); });
@@ -212,7 +270,9 @@ function renderWeek() {
   $('#title').textContent = start.getMonth() === end.getMonth() ? `${MON[start.getMonth()]} ${start.getDate()}–${end.getDate()}` : `${MON[start.getMonth()].slice(0, 3)} ${start.getDate()} – ${MON[end.getMonth()].slice(0, 3)} ${end.getDate()}`;
   const H0 = 6, H1 = 24;
   let html = `<div class="wk"><div></div>${days.map(d => `<div class="wh${ymd(d) === todayStr() ? ' today' : ''}${ymd(d) < todayStr() && S.set.past !== 'off' ? ' past' : ''}">${DOW[d.getDay()].slice(0, 3)}<b>${d.getDate()}</b>${holName(ymd(d)) ? `<span class="hol" style="justify-content:center">${T.holIcon(ymd(d))}${esc(holName(ymd(d)).name)}</span>` : ''}</div>`).join('')}`;
-  html += `<div></div>${days.map(d => { const ds = ymd(d); return `<div class="ad" data-day="${ds}">${eventsOn(ds).filter(e => e.allDay).map(e => chip(e, ds)).join('')}</div>`; }).join('')}`;
+  const wds = days.map(ymd);
+  html += `<div class="wtrips">${Trips.segments(tripsShown(), wds).map(g => tripBar(g, wds[g.a], `grid-column:${g.a + 2}/${g.b + 3};grid-row:${g.lane + 1}`)).join('')}</div>`;
+  html += `<div></div>${days.map(d => { const ds = ymd(d); return `<div class="ad" data-day="${ds}">${eventsOn(ds).filter(e => e.allDay && !isTrip(e)).map(e => chip(e, ds)).join('')}</div>`; }).join('')}`;
   html += `<div class="wbody" id="wbody"><div class="hrs">${Array.from({ length: H1 - H0 }, (_, i) => `<div><span>${i ? fmt((H0 + i) * 60, true) : ''}</span></div>`).join('')}</div>`;
   const nowM = new Date().getHours() * 60 + new Date().getMinutes();
   for (const d of days) {
@@ -236,7 +296,9 @@ function renderAgenda() {
   $('#title').textContent = 'Coming up';
   let html = '';
   for (let i = 0; i < 28; i++) {
-    const d = addDays(start, i), ds = ymd(d), evs = eventsOn(ds);
+    const d = addDays(start, i), ds = ymd(d), evs = eventsOn(ds).filter(e => !isTrip(e));
+    // a trip is one full-width band where it starts (or at the top, if it's already going)
+    html += tripsShown().filter(e => e.date === ds || (i === 0 && e.date < ds && e.endDate >= ds)).map(e => `<button class="ev trip ts te band${e.id === lastAdded ? ' pop' : ''}" style="--c:${calOf(e.cal).color}" data-id="${e.id}" data-ds="${ds}"><b>${esc(e.title)}</b><span>${Trips.range(e.date, e.endDate)} · ${Trips.count(e.date, e.endDate)}</span></button>`).join('');
     const hl = holLabel(ds);
     if (!evs.length && !hl) continue;
     html += `<div class="agd${ds === todayStr() ? ' today' : ''}"><h3>${ds === todayStr() ? 'Today' : DOW[d.getDay()]}<span>${MON[d.getMonth()].slice(0, 3)} ${d.getDate()}</span></h3>${hl ? `<p style="margin:0 0 .4em">${hl}</p>` : ''}${evs.map(e => chip(e, ds)).join('')}</div>`;
@@ -324,7 +386,8 @@ document.addEventListener('click', e => {
 /* ---------- add / edit sheet ---------- */
 let editing = null, editDs = null, form = {};
 function setForm(f) {
-  form = Object.assign({ title: '', cal: S.cals[0].id, date: todayStr(), allDay: false, start: 18 * 60, end: 19 * 60, repeat: '', notes: '' }, f);
+  form = Object.assign({ title: '', cal: S.cals[0].id, date: todayStr(), endDate: '', allDay: false, start: 18 * 60, end: 19 * 60, repeat: '', until: '', notes: '', pick: 'last' }, f);
+  form.multi = isTrip(form); if (!form.multi) form.endDate = '';
   if (form.start == null) form.start = 18 * 60; if (form.end == null) form.end = form.start + 60;
   if (!S.cals.some(c => c.id === form.cal)) form.cal = S.cals[0].id;
   $('#fTitle').value = form.title;
@@ -333,17 +396,31 @@ function setForm(f) {
   $('#fStart').value = toHHMM(form.start ?? 1080); $('#fEnd').value = toHHMM(form.end ?? 1140);
   $('#fRep').value = form.repeat || '';
   $('#fNotes').value = form.notes || '';
+  if (form.multi) drawTrip();
   drawFormBits();
 }
 function drawFormBits() {
   $('#fCals').innerHTML = S.cals.map(c => `<button class="pick cal" style="--c:${c.color}" data-c="${c.id}" aria-pressed="${form.cal === c.id}">${esc(c.name)}</button>`).join('');
   const t = new Date();
   $('#fQuick').innerHTML = [0, 1, 2, 3, 4, 5, 6].map(i => { const d = addDays(t, i), ds = ymd(d); return `<button class="pick" data-q="${ds}" aria-pressed="${form.date === ds}">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : DOW[d.getDay()].slice(0, 3)}</button>`; }).join('');
-  document.querySelectorAll('.tm').forEach(el => el.style.display = form.allDay ? 'none' : '');
+  $('#fSpan').innerHTML = [['0', 'One day'], ['1', 'Multiple days']].map(([m, t]) => `<button class="pick" data-m="${m}" aria-pressed="${form.multi === (m === '1')}">${t}</button>`).join('');
+  document.querySelectorAll('.multi').forEach(el => el.style.display = form.multi ? '' : 'none');
+  document.querySelectorAll('.single').forEach(el => el.style.display = form.multi ? 'none' : '');
+  $('#fTrip').style.setProperty('--c', calOf(form.cal).color);
+  document.querySelectorAll('.tm').forEach(el => el.style.display = form.allDay || form.multi ? 'none' : '');
+  $('#untilBox').style.display = $('#fRep').value && !form.multi ? '' : 'none';
+  $('#fUntilP').innerHTML = [['0', 'Never'], ['1', 'On a date']].map(([u, t]) => `<button class="pick" data-u="${u}" aria-pressed="${!!form.until === (u === '1')}">${t}</button>`).join('');
+  $('#fUntil').hidden = !form.until; $('#fUntil').value = form.until || ''; $('#fUntil').min = form.date;
   const dur = toMin($('#fEnd').value) - toMin($('#fStart').value);
   $('#fDur').innerHTML = [30, 60, 90, 120, 180].map(m => `<button class="pick" data-d="${m}" aria-pressed="${dur === m}">${m < 60 ? m + 'm' : m / 60 + 'h'}</button>`).join('');
 }
 $('#fCals').onclick = e => { const b = e.target.closest('[data-c]'); if (b) { form.cal = b.dataset.c; drawFormBits(); } };
+$('#fSpan').onclick = e => { const b = e.target.closest('[data-m]'); if (!b) return; form.multi = b.dataset.m === '1'; if (form.multi) { form.date = $('#fDate').value || form.date; drawTrip(); } else $('#fDate').value = form.date; drawFormBits(); if (form.multi) $('#fTrip').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+let tripUI = null;
+function drawTrip() { tripUI = Trips.picker($('#fTrip'), form, S.set.weekStart, () => { $('#fDate').value = form.date; drawFormBits(); }); }
+$('#fUntilP').onclick = e => { const b = e.target.closest('[data-u]'); if (!b) return; if (b.dataset.u === '0') form.until = ''; else if (!form.until) form.until = ymd(addDays(pYmd($('#fDate').value || form.date), 56)); drawFormBits(); if (form.until) try { $('#fUntil').showPicker(); } catch (x) {} };
+$('#fUntil').onchange = () => { form.until = $('#fUntil').value; drawFormBits(); };
+$('#fRep').onchange = () => { form.repeat = $('#fRep').value; drawFormBits(); };
 $('#fQuick').onclick = e => { const b = e.target.closest('[data-q]'); if (b) { form.date = b.dataset.q; $('#fDate').value = form.date; drawFormBits(); } };
 $('#fDur').onclick = e => { const b = e.target.closest('[data-d]'); if (b) { $('#fEnd').value = toHHMM(Math.min(toMin($('#fStart').value) + +b.dataset.d, 1439)); drawFormBits(); } };
 $('#fDate').onchange = () => { form.date = $('#fDate').value; drawFormBits(); };
@@ -358,7 +435,7 @@ function openSheet(ev, ds, voice) {
   $('#fDel').hidden = !ev; $('#fDelAll').hidden = !(ev && ev.repeat);
   $('#fDel').textContent = ev && ev.repeat ? 'Delete this day' : 'Delete';
   $('#sayIn').value = ''; $('#preview').hidden = true;
-  setForm(ev ? Object.assign({}, ev) : { date: ds || selDay || todayStr() });
+  setForm(ev ? Object.assign({}, ev) : { date: ds || selDay || todayStr(), pick: ds || selDay ? 'last' : 'first' });
   openOv($('#sheet'));
   if (voice) startListening(); else if (!ev && !WALL) setTimeout(() => $('#sayIn').focus(), 50); // on the wall: no keyboard until you tap a field
 }
@@ -371,10 +448,11 @@ $('#sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
 const endFor = (s, e) => e > s ? e : 24 * 60 - 1; // ends after midnight: keep it to the end of the day
 const liveEv = ev => ev && S.events.find(x => x.id === ev.id); // the current copy (sync may have replaced the list)
 function readForm() {
+  if (form.multi) return { title: $('#fTitle').value.trim() || 'New trip', cal: form.cal, date: form.date, endDate: form.endDate > form.date ? form.endDate : '', allDay: true, start: null, end: null, repeat: '', until: '', notes: $('#fNotes').value.trim() };
   return {
-    title: $('#fTitle').value.trim() || 'New event', cal: form.cal, date: $('#fDate').value || todayStr(),
+    title: $('#fTitle').value.trim() || 'New event', cal: form.cal, date: $('#fDate').value || todayStr(), endDate: '',
     allDay: form.allDay, start: form.allDay ? null : toMin($('#fStart').value), end: form.allDay ? null : endFor(toMin($('#fStart').value), toMin($('#fEnd').value)),
-    repeat: $('#fRep').value, notes: $('#fNotes').value.trim()
+    repeat: $('#fRep').value, until: $('#fRep').value && form.until ? (form.until < $('#fDate').value ? $('#fDate').value : form.until) : '', notes: $('#fNotes').value.trim()
   };
 }
 let undoFn = null;
@@ -399,7 +477,7 @@ function commit(f, label) {
   save(); closeSheet(); render();
   toast(label, () => { S.events = JSON.parse(before); save(); render(); });
 }
-$('#fSave').onclick = () => { const f = readForm(); commit(f, editing ? 'Event updated' : `Added "${f.title}"`); };
+$('#fSave').onclick = () => { if (form.multi && !form.endDate) { tripUI.needLast(); return; } const f = readForm(); commit(f, editing ? 'Event updated' : `Added "${f.title}"`); };
 function delEvent(all) {
   const cur = liveEv(editing); if (!cur) { closeSheet(); render(); return; }
   const before = JSON.stringify(S.events), one = cur.repeat && editDs && !all;
@@ -417,11 +495,11 @@ function showParse(text) {
   if (!text.trim()) { $('#preview').hidden = true; parsed = null; return; }
   parsed = parseEvent(text, new Date(), S.cals);
   const d = pYmd(parsed.date), c = calOf(parsed.cal || form.cal);
-  const rep = { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Every week', monthly: 'Every month', yearly: 'Every year' }[parsed.repeat];
-  $('#preview').innerHTML = `<b>${esc(parsed.title)}</b><span class="tag">${DOW[d.getDay()].slice(0, 3)}, ${MON[d.getMonth()].slice(0, 3)} ${d.getDate()}</span><span class="tag">${parsed.allDay ? 'All day' : fmt(parsed.start) + ' – ' + fmt(parsed.end)}</span><span class="tag" style="background:color-mix(in srgb,${c.color} 22%,transparent)">${esc(c.name)}</span>${rep ? `<span class="tag">${rep}</span>` : ''}<button class="go" id="goSave">Save it</button>`;
+  const rep = { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Every week', biweekly: 'Every other week', monthly: 'Every month', yearly: 'Every year' }[parsed.repeat] + (parsed.until ? ` until ${MON[pYmd(parsed.until).getMonth()].slice(0, 3)} ${pYmd(parsed.until).getDate()}` : '');
+  $('#preview').innerHTML = `<b>${esc(parsed.title)}</b><span class="tag">${parsed.endDate ? Trips.range(parsed.date, parsed.endDate) : `${DOW[d.getDay()].slice(0, 3)}, ${MON[d.getMonth()].slice(0, 3)} ${d.getDate()}`}</span><span class="tag">${parsed.endDate ? Trips.count(parsed.date, parsed.endDate) : parsed.allDay ? 'All day' : fmt(parsed.start) + ' – ' + fmt(parsed.end)}</span><span class="tag" style="background:color-mix(in srgb,${c.color} 22%,transparent)">${esc(c.name)}</span>${parsed.repeat ? `<span class="tag">${rep}</span>` : ''}<button class="go" id="goSave">Save it</button>`;
   $('#preview').hidden = false;
   // fill the form too, so it can be adjusted before saving
-  setForm({ title: parsed.title, cal: parsed.cal || form.cal, date: parsed.date, allDay: parsed.allDay, start: parsed.start ?? 1080, end: parsed.end ?? 1140, repeat: parsed.repeat });
+  setForm({ title: parsed.title, cal: parsed.cal || form.cal, date: parsed.date, endDate: parsed.endDate, allDay: parsed.allDay, start: parsed.start ?? 1080, end: parsed.end ?? 1140, repeat: parsed.repeat, until: parsed.until });
 }
 $('#sayIn').oninput = () => showParse($('#sayIn').value);
 $('#sayIn').onkeydown = e => { if (e.key === 'Enter' && parsed) { e.preventDefault(); $('#fSave').click(); } };
@@ -456,7 +534,8 @@ function drawCalList() {
   $('#calList').innerHTML = S.cals.map(c => `<div class="calrow" data-cid="${c.id}"><button class="dot" style="--c:${c.color}" data-act="color" aria-label="Change color"></button><input value="${esc(c.name)}" data-act="name" aria-label="Calendar name"><select data-act="style" aria-label="Style"><option value="soft"${c.style === 'soft' ? ' selected' : ''}>Soft</option><option value="solid"${c.style === 'solid' ? ' selected' : ''}>Solid</option><option value="outline"${c.style === 'outline' ? ' selected' : ''}>Outline</option></select><button class="sw" role="switch" aria-checked="${c.show}" data-act="show" aria-label="Show"></button><button class="btn" data-act="del"${S.cals.length < 2 ? ' disabled' : ''}>Remove</button></div>`).join('');
 }
 $('#calList').onclick = e => {
-  const b = e.target.closest('[data-act]'); if (!b) return; const c = calOf(b.closest('[data-cid]').dataset.cid);
+  const b = e.target.closest('[data-act]'); if (!b || b.dataset.act === 'name' || b.dataset.act === 'style') return; // redrawing the list here would close the box you just tapped
+  saveCalName(); const c = calOf(b.closest('[data-cid]').dataset.cid);
   if (b.dataset.act === 'color') c.color = PALETTE[(PALETTE.indexOf(c.color) + 1) % PALETTE.length];
   if (b.dataset.act === 'show') c.show = !c.show;
   if (b.dataset.act === 'del') {
@@ -468,13 +547,27 @@ $('#calList').onclick = e => {
   }
   save(); drawCalList(); render();
 };
+// Names save as you type. (The wall's own keyboard doesn't fire "change" when you tap away, so waiting for that lost the name.)
+let nameEdit = null, nameT = 0;
+function saveCalName() {
+  clearTimeout(nameT); const n = nameEdit; nameEdit = null; if (!n) return;
+  const c = S.cals.find(x => x.id === n.id); if (!c || !n.name || c.name === n.name) return;
+  c.name = n.name; save(); render();
+}
+$('#calList').oninput = e => {
+  if (e.target.dataset.act !== 'name') return;
+  const id = e.target.closest('[data-cid]').dataset.cid;
+  if (nameEdit && nameEdit.id !== id) saveCalName();
+  nameEdit = { id, name: e.target.value.trim() }; clearTimeout(nameT); nameT = setTimeout(saveCalName, 500);
+};
+$('#calList').addEventListener('focusout', saveCalName);
 $('#calList').onchange = e => {
   const b = e.target.closest('[data-act]'); if (!b) return; const c = calOf(b.closest('[data-cid]').dataset.cid);
-  if (b.dataset.act === 'name') c.name = b.value.trim() || c.name;
+  if (b.dataset.act === 'name') { saveCalName(); return; }
   if (b.dataset.act === 'style') c.style = b.value;
   save(); render();
 };
-$('#addCal').onclick = () => { S.cals.push({ id: uid(), name: 'New calendar', color: PALETTE[S.cals.length % PALETTE.length], style: 'soft', show: true }); save(); drawCalList(); render(); };
+$('#addCal').onclick = () => { saveCalName(); S.cals.push({ id: uid(), name: 'New calendar', color: PALETTE[S.cals.length % PALETTE.length], style: 'soft', show: true }); save(); drawCalList(); render(); const n = $('#calList .calrow:last-child input'); n.focus(); n.select(); }; // ready to type its name
 function drawLook() {
   $('#themeList').innerHTML = T.THEMES.map(t => { const l = t.light; return `<button class="tcard" data-skin="${t.id}" aria-pressed="${S.set.skin === t.id}"><span class="tprev"><i style="background:${l.side};border-right:1px solid ${l.sbord || l.side}"></i><span style="background:${l.bg}">${[l.acc, l.soft, l.soft, '#3b6ef5', l.soft, '#8b5cf6', l.soft, l.soft].map(c => `<b style="background:${c}"></b>`).join('')}</span></span><p style="font-family:${t.disp},serif;font-weight:${Math.max(t.dw, 500)}">${t.name}<small style="font-family:var(--ui)">${t.tag}</small></p></button>`; }).join('');
   $('#hOn').setAttribute('aria-checked', S.set.hol); $('#hNames').setAttribute('aria-checked', S.set.holNames);
@@ -720,11 +813,13 @@ $('#sKb').addEventListener('change', () => { kbHide(); kbMark(); });
 new MutationObserver(() => kbMark()).observe(document.body, { childList: true, subtree: true });
 kbMark();
 applyTheme(); renderClock(); render(); tick(); pushSchedule();
+// trip bars are placed by measuring, so lay them out again once the fonts are in
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (S.set.view === 'month') renderMonth(); applyDecor(); });
 
 /* ---------- pick up new versions by itself ----------
    Every 30 minutes, and when the screen wakes, check version.json at the update address.
    If the design changed, reload once nothing is open (no event sheet, settings, panel or keyboard). */
-const WEB_VERSION = '1.4.4';
+const WEB_VERSION = '1.6.0';
 let newVersion = false;
 async function checkWeb() {
   if (location.protocol !== 'https:') return;

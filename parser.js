@@ -1,6 +1,6 @@
 /* Natural-language event parser. Free, runs offline, no AI service.
    parseEvent("Dinner with family at 3pm Friday", now, calendars)
-   -> { title, date:'YYYY-MM-DD', allDay, start, end (minutes), cal, repeat, found:{...} } */
+   -> { title, date:'YYYY-MM-DD', endDate ('' unless it covers several days), allDay, start, end (minutes), cal, repeat, found:{...} } */
 (function (root) {
   const pad = n => String(n).padStart(2, '0');
   const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -48,8 +48,11 @@
     }
 
     // repeat
-    let repeat = '', date = null, m;
-    if ((m = cut(/ every ?(single )?day | daily /))) repeat = 'daily';
+    let repeat = '', until = '', date = null, m;
+    const other = new RegExp(` (?:every other|every second|every (?:two|2) weeks?(?: on)?) ${DAYRE}s? `);
+    if ((m = cut(other))) { repeat = 'biweekly'; date = addDays(today, (dayIdx(m[1]) - today.getDay() + 7) % 7); }
+    else if ((m = cut(/ (every other week|every second week|every (two|2) weeks|bi-?weekly) /))) repeat = 'biweekly';
+    else     if ((m = cut(/ every ?(single )?day | daily /))) repeat = 'daily';
     else if ((m = cut(/ every weekday | on weekdays | weekdays /))) repeat = 'weekdays';
     else if ((m = cut(new RegExp(` every ${DAYRE} `)))) {
       repeat = 'weekly';
@@ -59,11 +62,54 @@
     else if ((m = cut(/ every month | monthly /))) repeat = 'monthly';
     else if ((m = cut(/ every year | yearly | annually /))) repeat = 'yearly';
     if (repeat) found.repeat = repeat;
+    // when a repeat ends: "until May 20", "through 5/20", "until the end of May", "for 6 weeks"
+    let weeks = 0;
+    if (repeat) {
+      const U = ' (?:until|till|til|through|thru|ending|ends|and ends|and ending)(?: on)?(?: the)?(?: end of)?', fut = (mo, d, y) => { const x = new Date(y || today.getFullYear(), mo, d); return !y && x < today ? new Date(today.getFullYear() + 1, mo, d) : x; };
+      let u = null;
+      if ((m = cut(new RegExp(`${U} ${MONRE}\\.? (\\d{1,2})(?:st|nd|rd|th)?(?: (\\d{4}))?(?!\\d| ?(?:am|pm|:)) `)))) u = fut(monIdx(m[1]), +m[2], m[3] && +m[3]);
+      else if ((m = cut(new RegExp(`${U} (\\d{1,2})/(\\d{1,2})(?:/(\\d{2,4}))? `)))) u = fut(+m[1] - 1, +m[2], m[3] && (+m[3] < 100 ? 2000 + +m[3] : +m[3]));
+      else if ((m = cut(new RegExp(`${U} ${MONRE}(?: (\\d{4}))? `)))) { const x = fut(monIdx(m[1]) + 1, 0, m[2] && +m[2]); u = new Date(x.getFullYear(), monIdx(m[1]) + 1, 0); }
+      else if ((m = cut(/ for (?:the next )?(\d+|two|three|four|five|six|seven|eight|nine|ten|twelve) (weeks|months) /))) { const n = WORDNUM[m[1]] || +m[1]; weeks = m[2] === 'weeks' ? n : -n; }
+      if (u) until = ymd(u);
+    }
 
     let allDay = !!cut(/ (all day|all-day)( long)? /);
 
+    // date ranges (trips): "June 5 to 12", "June 28 - July 3", "1/8 to 1/12", "Friday through Sunday", "the 5th to the 8th"
+    let endDate = null, partOfDay = null;
+    if (!repeat) {
+      const TO = ' ?(?:-|–|—|to|through|thru|until|till) ?', NT = '(?!\\d| ?(?:am|pm|:))', ORD = '(?:st|nd|rd|th)?', YR = '(?: (\\d{4}))?';
+      const roll = (y, mo, d) => { const x = new Date(y ? +y : today.getFullYear(), mo, d); return !y && x < today ? new Date(x.getFullYear() + 1, mo, d) : x; };
+      const after = (mo, d, y) => { let x = new Date(y ? +y : date.getFullYear(), mo, d); if (!y && x < date) x = new Date(date.getFullYear() + 1, mo, d); return x; };
+      if ((m = cut(new RegExp(` (?:from |on )?${MONRE}\\.? (\\d{1,2})${ORD}${TO}(?:the )?(?:${MONRE}\\.? )?(\\d{1,2})${ORD}${NT}${YR} `)))) {
+        const mo = monIdx(m[1]), mo2 = m[3] ? monIdx(m[3]) : mo;
+        date = roll(m[5] && mo2 < mo ? +m[5] - 1 : m[5], mo, +m[2]); endDate = after(mo2, +m[4], m[5]);
+        // a range that's already going ("Dec 20 to Jan 3", said on Dec 25) started this year, not next
+        if (!m[5]) { const a = new Date(today.getFullYear(), mo, +m[2]); let b = new Date(today.getFullYear(), mo2, +m[4]); if (b < a) b = new Date(b.getFullYear() + 1, mo2, +m[4]); if (b >= today) { date = a; endDate = b; } }
+      }
+      else if ((m = cut(new RegExp(` (?:from |on )?(\\d{1,2})/(\\d{1,2})${TO}(\\d{1,2})/(\\d{1,2})(?:/(\\d{2,4}))? `)))) {
+        let y = m[5] ? +m[5] : 0; if (y && y < 100) y += 2000;
+        date = roll(y && +m[3] < +m[1] ? y - 1 : y, +m[1] - 1, +m[2]); endDate = after(+m[3] - 1, +m[4], y);
+      }
+      else if ((m = cut(new RegExp(` (from |this |next |on )?${DAYRE}${TO}(?:next |the following )?${DAYRE} `)))) {
+        const di = dayIdx(m[2]); let diff = (di - today.getDay() + 7) % 7;
+        if ((m[1] || '').trim() === 'next' && (diff === 0 || today.getDay() + diff <= 6)) diff += 7;
+        date = addDays(today, diff); endDate = addDays(date, (dayIdx(m[3]) - di + 7) % 7 || 7);
+      }
+      else if ((m = cut(new RegExp(` (?:from |on )?the (\\d{1,2})(?:st|nd|rd|th)${TO}(?:the )?(\\d{1,2})(?:st|nd|rd|th) `)))) {
+        date = new Date(today.getFullYear(), today.getMonth(), +m[1]); if (date < today) date = new Date(today.getFullYear(), today.getMonth() + 1, +m[1]);
+        endDate = new Date(date.getFullYear(), date.getMonth() + (+m[2] < +m[1] ? 1 : 0), +m[2]);
+      }
+    }
+    // "for 4 days", "for a week", "for 3 nights"
+    let long = 0;
+    if (!repeat && !endDate && (m = cut(/ for (\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten) (days?|nights?|weeks?) /))) {
+      const n = m[1] === 'a' || m[1] === 'an' ? 1 : WORDNUM[m[1]] || +m[1];
+      long = m[2][0] === 'w' ? n * 7 : m[2][0] === 'n' ? n + 1 : n;
+    }
+
     // dates
-    let partOfDay = null;
     if (!date) {
       if ((m = cut(/ (the )?day after tomorrow /))) date = addDays(today, 2);
       else if ((m = cut(/ (tomorrow|tmrw|tmr)( night| morning| afternoon| evening)? /))) {
@@ -148,11 +194,17 @@
       if (start !== null && start < now.getHours() * 60 + now.getMinutes() - 30) date = addDays(today, 1);
     }
 
+    if (long > 1) endDate = addDays(date, long - 1);
+    if (endDate && endDate > date) { allDay = true; start = end = null; found.range = true; } else endDate = null;
+
+    if (weeks) until = ymd(weeks > 0 ? addDays(date, weeks * 7 - 1) : addDays(new Date(date.getFullYear(), date.getMonth() - weeks, date.getDate()), -1));
+    if (until && until < ymd(date)) until = '';
+
     // title cleanup
     let title = s.replace(/\s+/g, ' ').trim()
       .replace(/^(on|at|for|from|this|next|the|to|and|of)\s+/g, '')
       .replace(/\s+(on|at|for|from|this|next|the|to|and|of|in)$/g, '')
-      .replace(/^(on|at|for|this|the)\s+/g, '').trim();
+      .replace(/^(on|at|for|this|the)\s+/g, '').replace(/\s+[-–]$/, '').trim();
     if (!title) title = 'New event';
     // restore the speaker's capitals (names, places)
     const orig = String(text || '').split(/\s+/);
@@ -164,7 +216,7 @@
       const hit = cals.find(c => new RegExp(`\\b${c.name.toLowerCase()}\\b`).test(tl));
       if (hit) cal = hit.id;
     }
-    return { title, date: ymd(date), allDay, start: allDay ? null : start, end: allDay ? null : Math.min(end, 24 * 60 - 1), cal, repeat, found };
+    return { title, date: ymd(date), endDate: endDate ? ymd(endDate) : '', allDay, start: allDay ? null : start, end: allDay ? null : Math.min(end, 24 * 60 - 1), cal, repeat, until, found };
   }
 
   root.parseEvent = parseEvent;

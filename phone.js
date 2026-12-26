@@ -61,13 +61,17 @@ function save() {
 S = load();
 const calOf = id => S.cals.find(c => c.id === id) || S.cals[0];
 
+const isTrip = Trips.isTrip;
+const evOrder = e => isTrip(e) ? -2 : e.allDay ? -1 : e.start; // trips first, then all-day, then by time
+const tripsShown = () => S.events.filter(e => isTrip(e) && calOf(e.cal).show);
 function occursOn(e, ds) {
   if (ds < e.date || e.skip.includes(ds)) return false;
-  if (!e.repeat) return ds === e.date;
+  if (e.repeat && e.until && ds > e.until) return false;
+  if (!e.repeat) return ds <= (isTrip(e) ? e.endDate : e.date); // trips cover every day through endDate
   const a = pYmd(e.date), b = pYmd(ds);
-  return { daily: true, weekdays: b.getDay() > 0 && b.getDay() < 6, weekly: a.getDay() === b.getDay(), monthly: a.getDate() === b.getDate(), yearly: a.getDate() === b.getDate() && a.getMonth() === b.getMonth() }[e.repeat] || false;
+  return { daily: true, weekdays: b.getDay() > 0 && b.getDay() < 6, weekly: a.getDay() === b.getDay(), biweekly: (Trips.dayNo(e.date, ds) - 1) % 14 === 0, monthly: a.getDate() === b.getDate(), yearly: a.getDate() === b.getDate() && a.getMonth() === b.getMonth() }[e.repeat] || false;
 }
-const eventsOn = ds => S.events.filter(e => calOf(e.cal).show && occursOn(e, ds)).sort((x, y) => (x.allDay ? -1 : x.start) - (y.allDay ? -1 : y.start));
+const eventsOn = ds => S.events.filter(e => calOf(e.cal).show && occursOn(e, ds)).sort((x, y) => evOrder(x) - evOrder(y));
 function fmt(m, short) {
   if (m == null) return '';
   const h = Math.floor(m / 60), mm = m % 60;
@@ -120,10 +124,12 @@ function renderHead() {
 /* ---------- week strip ---------- */
 function renderStrip(dir) {
   const s = weekStart(weekOf), t = todayStr();
+  const wk = Array.from({ length: 7 }, (_, i) => ymd(addDays(s, i))), segs = Trips.segments(tripsShown(), wk).filter(g => g.lane < 2);
   $('#days').innerHTML = Array.from({ length: 7 }, (_, i) => {
-    const d = addDays(s, i), ds = ymd(d), evs = eventsOn(ds);
+    const d = addDays(s, i), ds = ymd(d), evs = eventsOn(ds).filter(e => !isTrip(e));
+    const bars = segs.filter(g => g.a <= i && g.b >= i).map(g => `<i class="sb${g.starts && g.a === i ? ' ts' : ''}${g.ends && g.b === i ? ' te' : ''}" style="--c:${calOf(g.e.cal).color};bottom:${-3 - g.lane * 5}px"></i>`).join('');
     const cols = [...new Set(evs.map(e => calOf(e.cal).color))].slice(0, 3);
-    return `<button class="sd${ds === t ? ' today' : ''}${ds === sel ? ' sel' : ''}${ds < t ? ' past' : ''}" data-d="${ds}"><small>${DOW[d.getDay()][0]}</small><b>${d.getDate()}</b><span class="dots">${cols.map(c => `<i style="--c:${c}"></i>`).join('')}</span></button>`;
+    return `<button class="sd${ds === t ? ' today' : ''}${ds === sel ? ' sel' : ''}${ds < t ? ' past' : ''}" data-d="${ds}"><small>${DOW[d.getDay()][0]}</small><b>${d.getDate()}</b><span class="dots">${cols.map(c => `<i style="--c:${c}"></i>`).join('')}</span>${bars}</button>`;
   }).join('');
   if (dir) { const el = $('#days'); el.classList.remove('anim-n', 'anim-p'); void el.offsetWidth; el.classList.add(dir > 0 ? 'anim-n' : 'anim-p'); }
 }
@@ -136,6 +142,11 @@ function evCard(e, ds, i) {
   const c = calOf(e.cal), done = ds === todayStr() && !e.allDay && e.end < nowMin();
   return `<button class="ev${done ? ' done' : ''}${e.id === lastAdded ? ' pop' : ''}" style="--c:${c.color};--i:${i}" data-id="${e.id}" data-ds="${ds}"><time>${e.allDay ? 'All day' : fmt(e.start, true) + `<small>${fmt(e.end, true)}</small>`}</time><span><b>${esc(e.title)}</b><i>${esc(c.name)}</i></span></button>`;
 }
+// a trip is one card with its dates where it starts; on its other days it's a slim "Day 2 of 5" reminder
+function tripCard(e, ds, i, full) {
+  const c = calOf(e.cal), n = `Day ${Trips.dayNo(e.date, ds)} of ${Trips.dayNo(e.date, e.endDate)}`;
+  return `<button class="ev trip${full ? '' : ' slim'}${e.id === lastAdded ? ' pop' : ''}" style="--c:${c.color};--i:${i}" data-id="${e.id}" data-ds="${ds}"><b>${esc(e.title)}</b><span>${full ? `${Trips.range(e.date, e.endDate)} · ${Trips.count(e.date, e.endDate)}${e.date < ds ? ' · ' + n : ''}` : n}</span></button>`;
+}
 function holLabel(ds) { if (!S.set.holNames) return ''; const h = T.holidayOn(ds); return h ? `<span class="hol">${T.holIcon(ds)}${esc(h.name)}</span>` : ''; }
 function dayHead(ds) {
   const d = pYmd(ds), t = todayStr(), tm = ymd(addDays(new Date(), 1));
@@ -144,12 +155,13 @@ function dayHead(ds) {
 }
 function renderList() {
   const start = sel < todayStr() ? sel : todayStr();
-  let html = '', n = 0;
+  let html = '', n = 0; const seen = new Set();
   for (let i = 0; i < 45; i++) {
     const ds = ymd(addDays(pYmd(start), i)), evs = eventsOn(ds);
-    const keep = evs.length || ds === todayStr() || ds === sel || T.holidayOn(ds);
+    // days with nothing but an already-listed trip are skipped, so a week away isn't seven near-empty days
+    const keep = evs.some(e => !isTrip(e) || !seen.has(e.id)) || ds === todayStr() || ds === sel || T.holidayOn(ds);
     if (!keep) continue;
-    html += `<section class="day${ds === todayStr() ? ' today' : ''}" id="d-${ds}">${dayHead(ds)}${evs.map(e => evCard(e, ds, n++)).join('') || '<p class="none">Nothing planned.</p>'}</section>`;
+    html += `<section class="day${ds === todayStr() ? ' today' : ''}" id="d-${ds}">${dayHead(ds)}${evs.map(e => { if (!isTrip(e)) return evCard(e, ds, n++); const full = !seen.has(e.id) || ds === todayStr(); seen.add(e.id); return tripCard(e, ds, n++, full); }).join('') || '<p class="none">Nothing planned.</p>'}</section>`;
   }
   $('#body').innerHTML = html;
 }
@@ -159,12 +171,17 @@ function renderMonth() {
   const weeks = Math.ceil(((first.getDay() - S.set.weekStart + 7) % 7 + new Date(y, mo + 1, 0).getDate()) / 7);
   const t = todayStr();
   let g = Array.from({ length: 7 }, (_, i) => `<span class="wd">${DOW[(i + S.set.weekStart) % 7][0]}</span>`).join('');
+  let segs = [], lanes = 0; const trips = tripsShown();
   for (let i = 0; i < weeks * 7; i++) {
-    const c = addDays(start, i), ds = ymd(c), cols = [...new Set(eventsOn(ds).map(e => calOf(e.cal).color))].slice(0, 3);
-    g += `<button class="mc${c.getMonth() !== mo ? ' out' : ''}${ds === t ? ' today' : ''}${ds === sel ? ' sel' : ''}${ds < t ? ' past' : ''}${T.holidayOn(ds) && holOn(mo) ? ' holday' : ''}" data-d="${ds}"><b>${c.getDate()}</b><span class="dots">${cols.map(x => `<i style="--c:${x}"></i>`).join('')}</span></button>`;
+    const k = i % 7;
+    if (!k) { segs = Trips.segments(trips, Array.from({ length: 7 }, (_, j) => ymd(addDays(start, i + j)))).filter(g => g.lane < 3); lanes = segs.length ? Math.max(...segs.map(g => g.lane)) + 1 : 0; }
+    // each week's bar hangs off its first day and stretches over the days it covers
+    const bars = segs.filter(g => g.a === k).map(g => { const w = g.b - g.a + 1; return `<span class="mb${g.starts ? ' ts' : ''}${g.ends ? ' te' : ''}${g.e.endDate < t ? ' over' : ''}" style="--c:${calOf(g.e.cal).color};--w:${w};top:${41 + g.lane * 19}px">${esc(g.e.title)}</span>`; }).join('');
+    const c = addDays(start, i), ds = ymd(c), cols = [...new Set(eventsOn(ds).filter(e => !isTrip(e)).map(e => calOf(e.cal).color))].slice(0, 3);
+    g += `<button class="mc${c.getMonth() !== mo ? ' out' : ''}${ds === t ? ' today' : ''}${ds === sel ? ' sel' : ''}${ds < t ? ' past' : ''}${T.holidayOn(ds) && holOn(mo) ? ' holday' : ''}" data-d="${ds}"><b>${c.getDate()}</b>${lanes ? `<span style="height:${lanes * 19 - 2}px"></span>` : ''}${bars}<span class="dots">${cols.map(x => `<i style="--c:${x}"></i>`).join('')}</span></button>`;
   }
   const evs = eventsOn(sel);
-  $('#body').innerHTML = `<div class="mgrid">${g}</div><section class="day${sel === t ? ' today' : ''}">${dayHead(sel)}${evs.map((e, i) => evCard(e, sel, i)).join('') || '<p class="none">Nothing planned.</p>'}</section>`;
+  $('#body').innerHTML = `<div class="mgrid">${g}</div><section class="day${sel === t ? ' today' : ''}">${dayHead(sel)}${evs.map((e, i) => isTrip(e) ? tripCard(e, sel, i, true) : evCard(e, sel, i)).join('') || '<p class="none">Nothing planned.</p>'}</section>`;
 }
 function render(opts = {}) {
   applyTheme(); renderHead(); renderStrip(opts.dir); renderChips();
@@ -198,20 +215,34 @@ $('#body').onclick = e => {
 /* ---------- add / edit sheet ---------- */
 let editing = null, editDs = null, form = {}, parsed = null;
 function setForm(f) {
-  form = Object.assign({ title: '', cal: S.cals[0].id, date: sel, allDay: false, start: 18 * 60, end: 19 * 60, repeat: '', notes: '' }, f);
+  form = Object.assign({ title: '', cal: S.cals[0].id, date: sel, endDate: '', allDay: false, start: 18 * 60, end: 19 * 60, repeat: '', until: '', notes: '', pick: 'last' }, f);
+  form.multi = isTrip(form); if (!form.multi) form.endDate = '';
   if (form.start == null) form.start = 18 * 60; if (form.end == null) form.end = form.start + 60;
   if (!S.cals.some(c => c.id === form.cal)) form.cal = S.cals[0].id;
   $('#fT').value = form.title; $('#fD').value = form.date; $('#fA').setAttribute('aria-checked', form.allDay);
   $('#fS').value = toHHMM(form.start ?? 1080); $('#fE').value = toHHMM(form.end ?? 1140);
   $('#fR').value = form.repeat || ''; $('#fN').value = form.notes || '';
+  if (form.multi) drawTrip();
   bits();
 }
 function bits() {
   $('#fC').innerHTML = S.cals.map(c => `<button class="pick cal" style="--c:${c.color}" data-c="${c.id}" aria-pressed="${form.cal === c.id}">${esc(c.name)}</button>`).join('');
   $('#fQ').innerHTML = [0, 1, 2, 3, 4, 5, 6].map(i => { const d = addDays(new Date(), i), ds = ymd(d); return `<button class="pick" data-q="${ds}" aria-pressed="${form.date === ds}">${i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : DOW[d.getDay()].slice(0, 3)}</button>`; }).join('');
-  $('#tmBox').style.display = form.allDay ? 'none' : '';
+  $('#fSpan').innerHTML = [['0', 'One day'], ['1', 'Multiple days']].map(([m, t]) => `<button class="pick" data-m="${m}" aria-pressed="${form.multi === (m === '1')}">${t}</button>`).join('');
+  $('#oneBox').hidden = $('#repBox').hidden = form.multi; $('#fTrip').hidden = !form.multi;
+  $('#fTrip').style.setProperty('--c', calOf(form.cal).color);
+  $('#untilBox').style.display = $('#fR').value && !form.multi ? '' : 'none';
+  $('#fUntilP').innerHTML = [['0', 'Never'], ['1', 'On a date']].map(([u, t]) => `<button class="pick" data-u="${u}" aria-pressed="${!!form.until === (u === '1')}">${t}</button>`).join('');
+  $('#fUntil').hidden = !form.until; $('#fUntil').value = form.until || ''; $('#fUntil').min = form.date;
+  $('#tmBox').style.display = form.allDay || form.multi ? 'none' : '';
 }
 $('#fC').onclick = e => { const b = e.target.closest('[data-c]'); if (b) { form.cal = b.dataset.c; bits(); } };
+$('#fSpan').onclick = e => { const b = e.target.closest('[data-m]'); if (!b) return; form.multi = b.dataset.m === '1'; if (form.multi) { form.date = $('#fD').value || form.date; drawTrip(); } else $('#fD').value = form.date; bits(); if (form.multi) $('#fTrip').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+let tripUI = null;
+function drawTrip() { tripUI = Trips.picker($('#fTrip'), form, S.set.weekStart, () => { $('#fD').value = form.date; bits(); }); }
+$('#fUntilP').onclick = e => { const b = e.target.closest('[data-u]'); if (!b) return; if (b.dataset.u === '0') form.until = ''; else if (!form.until) form.until = ymd(addDays(pYmd($('#fD').value || form.date), 56)); bits(); if (form.until) try { $('#fUntil').showPicker(); } catch (x) {} };
+$('#fUntil').onchange = () => { form.until = $('#fUntil').value; bits(); };
+$('#fR').onchange = () => { form.repeat = $('#fR').value; bits(); };
 $('#fQ').onclick = e => { const b = e.target.closest('[data-q]'); if (b) { form.date = b.dataset.q; $('#fD').value = form.date; bits(); } };
 $('#fD').onchange = () => { form.date = $('#fD').value; bits(); };
 $('#fA').onclick = () => { form.allDay = !form.allDay; $('#fA').setAttribute('aria-checked', form.allDay); bits(); };
@@ -222,7 +253,7 @@ function openSheet(ev, ds, voice) {
   $('#sayBox').hidden = !!ev; $('#fDel').hidden = !ev; $('#fDelAll').hidden = !(ev && ev.repeat);
   $('#fDel').textContent = ev && ev.repeat ? 'Delete this day' : 'Delete';
   $('#sayIn').value = ''; $('#pv').hidden = true; parsed = null;
-  setForm(ev ? Object.assign({}, ev) : { date: ds || sel });
+  setForm(ev ? Object.assign({}, ev) : { date: ds || sel, pick: (ds || sel) !== todayStr() ? 'last' : 'first' });
   $('#scrim').classList.add('in'); $('#sheet').classList.add('in'); $('#sheet').scrollTop = 0;
   if (voice) listen(); else if (!ev) setTimeout(() => $('#sayIn').focus(), 380);
 }
@@ -240,10 +271,10 @@ function showParse(text) {
   if (!text.trim()) { $('#pv').hidden = true; parsed = null; return; }
   parsed = parseEvent(text, new Date(), S.cals);
   const d = pYmd(parsed.date), c = calOf(parsed.cal || form.cal);
-  const rep = { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Every week', monthly: 'Every month', yearly: 'Every year' }[parsed.repeat];
-  $('#pv').innerHTML = `<b>${esc(parsed.title)}</b><span class="tag">${DOW[d.getDay()].slice(0, 3)}, ${MON[d.getMonth()].slice(0, 3)} ${d.getDate()}</span><span class="tag">${parsed.allDay ? 'All day' : fmt(parsed.start, true) + ' – ' + fmt(parsed.end, true)}</span><span class="tag" style="background:color-mix(in srgb,${c.color} 22%,transparent)">${esc(c.name)}</span>${rep ? `<span class="tag">${rep}</span>` : ''}`;
+  const rep = { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Every week', biweekly: 'Every other week', monthly: 'Every month', yearly: 'Every year' }[parsed.repeat] + (parsed.until ? ` until ${MON[pYmd(parsed.until).getMonth()].slice(0, 3)} ${pYmd(parsed.until).getDate()}` : '');
+  $('#pv').innerHTML = `<b>${esc(parsed.title)}</b><span class="tag">${parsed.endDate ? Trips.range(parsed.date, parsed.endDate) : `${DOW[d.getDay()].slice(0, 3)}, ${MON[d.getMonth()].slice(0, 3)} ${d.getDate()}`}</span><span class="tag">${parsed.endDate ? Trips.count(parsed.date, parsed.endDate) : parsed.allDay ? 'All day' : fmt(parsed.start, true) + ' – ' + fmt(parsed.end, true)}</span><span class="tag" style="background:color-mix(in srgb,${c.color} 22%,transparent)">${esc(c.name)}</span>${parsed.repeat ? `<span class="tag">${rep}</span>` : ''}`;
   $('#pv').hidden = false;
-  setForm({ title: parsed.title, cal: parsed.cal || form.cal, date: parsed.date, allDay: parsed.allDay, start: parsed.start ?? 1080, end: parsed.end ?? 1140, repeat: parsed.repeat });
+  setForm({ title: parsed.title, cal: parsed.cal || form.cal, date: parsed.date, endDate: parsed.endDate, allDay: parsed.allDay, start: parsed.start ?? 1080, end: parsed.end ?? 1140, repeat: parsed.repeat, until: parsed.until });
 }
 $('#sayIn').oninput = () => showParse($('#sayIn').value);
 $('#sayIn').onkeydown = e => { if (e.key === 'Enter' && parsed) { e.preventDefault(); $('#fOk').click(); } };
@@ -290,8 +321,9 @@ $('#tUndo').onclick = () => { if (undoFn) undoFn(); $('#toast').classList.remove
 const endFor = (s, e) => e > s ? e : 24 * 60 - 1; // ends after midnight: keep it to the end of the day
 const liveEv = ev => ev && S.events.find(x => x.id === ev.id); // the current copy (sync may have replaced the list)
 $('#fOk').onclick = () => {
-  const f = { title: $('#fT').value.trim() || 'New event', cal: form.cal, date: $('#fD').value || sel, allDay: form.allDay,
-    start: form.allDay ? null : toMin($('#fS').value), end: form.allDay ? null : endFor(toMin($('#fS').value), toMin($('#fE').value)), repeat: $('#fR').value, notes: $('#fN').value.trim() };
+  if (form.multi && !form.endDate) { tripUI.needLast(); return; }
+  const f = form.multi ? { title: $('#fT').value.trim() || 'New trip', cal: form.cal, date: form.date, endDate: form.endDate > form.date ? form.endDate : '', allDay: true, start: null, end: null, repeat: '', until: '', notes: $('#fN').value.trim() } : { title: $('#fT').value.trim() || 'New event', cal: form.cal, date: $('#fD').value || sel, endDate: '', allDay: form.allDay,
+    start: form.allDay ? null : toMin($('#fS').value), end: form.allDay ? null : endFor(toMin($('#fS').value), toMin($('#fE').value)), repeat: $('#fR').value, until: $('#fR').value && form.until ? (form.until < $('#fD').value ? $('#fD').value : form.until) : '', notes: $('#fN').value.trim() };
   const before = JSON.stringify(S.events);
   const cur = liveEv(editing);
   if (cur) { Object.assign(cur, f); lastAdded = cur.id; } else if (editing) { S.events.push(Object.assign({ skip: [] }, editing, f)); lastAdded = editing.id; } else { const ne = Object.assign({ id: uid(), skip: [] }, f); S.events.push(ne); lastAdded = ne.id; }
@@ -317,7 +349,7 @@ $('#sync').style.cursor = 'pointer';
 $('#sync').onclick = () => { if (!window.CalSync) return; if (!CalSync.user) CalSync.signIn(); else if (confirm('Signed in as ' + CalSync.user + '.\n\nSign out of the family calendar on this phone?')) CalSync.signOut(); };
 window.addEventListener('storage', e => { if (window.CalSync && CalSync.live) return; if (e.key === KEY && e.newValue) { S = load(); render(); } });
 /* pick up new versions: check when the app comes back to the front */
-const WEB_VERSION = '1.4.4';
+const WEB_VERSION = '1.6.0';
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden || location.protocol !== 'https:' || $('#sheet').classList.contains('in')) return;
   try { const v = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json(); if (v.web && v.web !== WEB_VERSION) location.reload(); } catch (e) {}

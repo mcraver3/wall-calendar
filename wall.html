@@ -268,6 +268,34 @@ svg{width:1.25em;height:1.25em;flex:none}
 #daylist.scrolly{-webkit-mask-image:linear-gradient(#000 calc(100% - 3em),transparent);mask-image:linear-gradient(#000 calc(100% - 3em),transparent)}
 @media (max-width:700px){.form{grid-template-columns:minmax(0,1fr)}.form>label{margin-bottom:-.6em}}
 </style>
+<style>
+.ulbl{color:var(--mute);font-weight:500;margin-left:.6em}
+#fUntil[hidden]{display:none}
+/* multi-day trips */
+.mgrid{position:relative}
+.ev.trip{background:var(--c);color:#fff;font-weight:600;border-radius:0!important}
+.ev.trip.ts{border-radius:8px 0 0 8px!important}
+.ev.trip.te{border-radius:0 8px 8px 0!important}
+.ev.trip.ts.te{border-radius:8px!important}
+label.multi{align-self:start;padding-top:1em}
+.ev.trip.over{opacity:.4}
+.mgrid>.trip{position:absolute;z-index:3;padding:.2em .6em;white-space:normal;text-overflow:clip}
+.mgrid>.trip>.t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.25}
+.mgrid>.trip.one>.t{display:block;white-space:nowrap;text-overflow:ellipsis}
+:root .cell.tight{padding-top:.1em;gap:2px}
+:root .cell.tight .dnrow{min-height:0;flex-wrap:nowrap}
+:root .cell.tight .dn{height:1.6em;min-height:0;margin:0}
+:root .cell.tight .hol{padding-top:.2em;min-width:0}
+:root .cell.tight .hn{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tgap{flex:none;display:block}
+.wk{grid-template-rows:auto auto auto minmax(0,1fr)}
+.wtrips{grid-column:1/-1;display:grid;grid-template-columns:3.4em repeat(7,minmax(0,1fr));gap:3px 0;padding-bottom:4px}
+.wtrips:empty{padding:0}
+.wtrips .trip{padding:.3em .7em;white-space:normal}
+.wtrips .trip.ts{margin-left:3px}.wtrips .trip.te{margin-right:3px}
+.ag .trip.band{grid-column:1/-1;display:flex;gap:.8em;align-items:baseline;flex-wrap:wrap;font-size:1em;padding:.6em 1em;border-radius:12px;white-space:normal}
+.ag .trip.band span{font-weight:500;opacity:.9;font-size:.9em}
+</style>
 <div class="ov" id="sheet" hidden>
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <div class="phead"><h2 id="sheetTitle" class="serif">New event</h2><button class="ib" id="sheetX" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -280,10 +308,12 @@ svg{width:1.25em;height:1.25em;flex:none}
     <div class="form">
       <label for="fTitle">What</label><input id="fTitle" type="text" placeholder="Event name">
       <label>Calendar</label><div class="row" id="fCals"></div>
-      <label for="fDate">Day</label><div class="row"><input id="fDate" type="date"><span id="fQuick" class="row"></span></div>
-      <label>All day</label><div class="row"><button class="sw" id="fAll" role="switch" aria-checked="false" aria-label="All day"></button></div>
+      <label>Length</label><div class="row" id="fSpan"></div>
+      <label class="multi">Dates</label><div class="tpick multi" id="fTrip"></div>
+      <label for="fDate" class="single">Day</label><div class="row single"><input id="fDate" type="date"><span id="fQuick" class="row"></span></div>
+      <label class="single">All day</label><div class="row single"><button class="sw" id="fAll" role="switch" aria-checked="false" aria-label="All day"></button></div>
       <label for="fStart" class="tm">Time</label><div class="row tm"><input id="fStart" type="time" step="300"><span>to</span><input id="fEnd" type="time" step="300"><span id="fDur" class="row"></span></div>
-      <label for="fRep">Repeats</label><div class="row"><select id="fRep"><option value="">Never</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="monthly">Every month</option><option value="yearly">Every year</option></select></div>
+      <label for="fRep" class="single">Repeats</label><div class="row single"><select id="fRep"><option value="">Never</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="biweekly">Every other week</option><option value="monthly">Every month</option><option value="yearly">Every year</option></select><span class="row" id="untilBox"><span class="ulbl">Ends</span><span class="row" id="fUntilP"></span><input id="fUntil" type="date" aria-label="Last day it repeats" hidden></span></div>
       <label for="fNotes">Notes</label><textarea id="fNotes" placeholder="Optional"></textarea>
     </div>
     </div>
@@ -477,10 +507,11 @@ svg{width:1.25em;height:1.25em;flex:none}
 <div id="sleep" hidden>Tap to wake</div>
 <div id="toast" hidden><span id="toastMsg"></span><button id="toastUndo">Undo</button></div>
 
-<script src="parser.js?v=1.4.4"></script>
-<script src="themes.js?v=1.4.4"></script>
-<script src="scenes.js?v=1.4.4"></script>
-<script src="sync.js?v=1.4.4"></script>
-<script src="app.js?v=1.4.4"></script>
+<script src="parser.js?v=1.6.0"></script>
+<script src="themes.js?v=1.6.0"></script>
+<script src="scenes.js?v=1.6.0"></script>
+<script src="sync.js?v=1.6.0"></script>
+<script src="trips.js?v=1.6.0"></script>
+<script src="app.js?v=1.6.0"></script>
 </body>
 </html>

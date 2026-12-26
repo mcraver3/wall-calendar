@@ -167,6 +167,7 @@ svg{width:1.2em;height:1.2em;flex:none}
 .hint{font-size:13px;color:var(--mute);margin:6px 4px 0;animation:rise .3s}
 .pv{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px;padding:10px 12px;border:1.5px dashed var(--line);border-radius:14px;animation:rise .25s}
 .pv b{width:100%;font-size:16px}
+.pv[hidden]{display:none}
 .tag{background:var(--soft);border-radius:99px;padding:3px 10px;font-size:13px}
 .lbl{font-size:13px;font-weight:600;color:var(--mute);margin:16px 2px 6px}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
@@ -193,6 +194,24 @@ svg{width:1.2em;height:1.2em;flex:none}
 #toast span{flex:1}
 #toast button{color:var(--acc);font-weight:700;padding:6px 10px}
 </style>
+<style>
+/* multi-day trips */
+.ev.trip{display:block;background:var(--c);color:#fff}
+.ev.trip span{display:block;font-size:13px;font-weight:500;opacity:.92}
+.ev.trip.slim{display:flex;gap:10px;justify-content:space-between;align-items:baseline;padding:6px 12px;border-radius:10px;font-size:14px}
+.ev.trip.slim span{flex:none}
+.sd,.mc{position:relative}
+.sd .sb{position:absolute;left:0;right:0;height:4px;background:var(--c)}
+.sd .sb.ts{left:14%;border-radius:4px 0 0 4px}.sd .sb.te{right:14%;border-radius:0 4px 4px 0}
+.sd .sb.ts.te{border-radius:4px}
+.mc{justify-content:flex-start}
+.mc.out{opacity:1}.mc.out>b,.mc.out>.dots{opacity:.3}
+.mb{position:absolute;left:0;z-index:1;width:calc(var(--w)*100% + (var(--w) - 1)*2px);height:17px;line-height:17px;padding:0 6px;background:var(--c);color:#fff;font-size:11px;font-weight:600;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.mb.ts{border-radius:6px 0 0 6px}.mb.te{border-radius:0 6px 6px 0}.mb.ts.te{border-radius:6px}
+.mb.over{opacity:.45}
+#fUntil[hidden],#oneBox[hidden],#repBox[hidden],#fTrip[hidden]{display:none}
+#fTrip{margin-top:10px}
+</style>
 <div id="scrim"></div>
 <div id="sheet" role="dialog" aria-modal="true" aria-labelledby="shT">
   <div class="grab"></div>
@@ -204,10 +223,12 @@ svg{width:1.2em;height:1.2em;flex:none}
   </div>
   <div class="lbl">What</div><input id="fT" class="fld" type="text" placeholder="Event name">
   <div class="lbl">Calendar</div><div class="row" id="fC"></div>
-  <div class="lbl">Day</div><div class="row" id="fQ"></div><div class="row" style="margin-top:6px"><input id="fD" class="fld" type="date"></div>
-  <div class="lbl" style="display:flex;align-items:center;justify-content:space-between">All day<button class="sw" id="fA" role="switch" aria-checked="false" aria-label="All day"></button></div>
+  <div class="lbl">Length</div><div class="row" id="fSpan"></div>
+  <div id="fTrip" class="tpick" hidden></div>
+  <div id="oneBox"><div class="lbl">Day</div><div class="row" id="fQ"></div><div class="row" style="margin-top:6px"><input id="fD" class="fld" type="date"></div>
+  <div class="lbl" style="display:flex;align-items:center;justify-content:space-between">All day<button class="sw" id="fA" role="switch" aria-checked="false" aria-label="All day"></button></div></div>
   <div id="tmBox"><div class="lbl">Time</div><div class="row"><input id="fS" class="fld" type="time" step="300"><span style="color:var(--mute)">to</span><input id="fE" class="fld" type="time" step="300"></div></div>
-  <div class="lbl">Repeats</div><select id="fR" class="fld"><option value="">Never</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="monthly">Every month</option><option value="yearly">Every year</option></select>
+  <div id="repBox"><div class="lbl">Repeats</div><select id="fR" class="fld"><option value="">Never</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="weekly">Every week</option><option value="biweekly">Every other week</option><option value="monthly">Every month</option><option value="yearly">Every year</option></select><div id="untilBox"><div class="lbl">Repeat ends</div><div class="row"><span class="row" id="fUntilP"></span><input id="fUntil" class="fld" type="date" aria-label="Last day it repeats" hidden></div></div></div>
   <div class="lbl">Notes</div><textarea id="fN" class="fld" rows="2" style="width:100%;resize:vertical" placeholder="Optional"></textarea>
   <div class="acts"><button class="big del" id="fDel" hidden>Delete</button><button class="big del" id="fDelAll" hidden>Delete all</button><button class="big" id="fX">Cancel</button><button class="big pri" id="fOk">Save</button></div>
 </div>
@@ -222,10 +243,11 @@ svg{width:1.2em;height:1.2em;flex:none}
 </aside>
 </div>
 
-<script src="parser.js?v=1.4.4"></script>
-<script src="themes.js?v=1.4.4"></script>
-<script src="scenes.js?v=1.4.4"></script>
-<script src="sync.js?v=1.4.4"></script>
-<script src="phone.js?v=1.4.4"></script>
+<script src="parser.js?v=1.6.0"></script>
+<script src="themes.js?v=1.6.0"></script>
+<script src="scenes.js?v=1.6.0"></script>
+<script src="sync.js?v=1.6.0"></script>
+<script src="trips.js?v=1.6.0"></script>
+<script src="phone.js?v=1.6.0"></script>
 </body>
 </html>
