@@ -349,7 +349,7 @@ $('#sync').style.cursor = 'pointer';
 $('#sync').onclick = () => { if (!window.CalSync) return; if (!CalSync.user) CalSync.signIn(); else if (confirm('Signed in as ' + CalSync.user + '.\n\nSign out of the family calendar on this phone?')) CalSync.signOut(); };
 window.addEventListener('storage', e => { if (window.CalSync && CalSync.live) return; if (e.key === KEY && e.newValue) { S = load(); render(); } });
 /* pick up new versions: check when the app comes back to the front */
-const WEB_VERSION = '1.6.0';
+const WEB_VERSION = '1.6.1';
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden || location.protocol !== 'https:' || $('#sheet').classList.contains('in')) return;
   try { const v = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json(); if (v.web && v.web !== WEB_VERSION) location.reload(); } catch (e) {}

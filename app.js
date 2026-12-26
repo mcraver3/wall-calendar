@@ -819,7 +819,7 @@ if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if
 /* ---------- pick up new versions by itself ----------
    Every 30 minutes, and when the screen wakes, check version.json at the update address.
    If the design changed, reload once nothing is open (no event sheet, settings, panel or keyboard). */
-const WEB_VERSION = '1.6.0';
+const WEB_VERSION = '1.6.1';
 let newVersion = false;
 async function checkWeb() {
   if (location.protocol !== 'https:') return;
